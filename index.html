@@ -1,0 +1,1187 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#101114">
+<title>Ruffle Touch</title>
+<!--
+  Ruffle Touch — a single-file page that hosts the Ruffle Flash player and adds
+  editable on-screen touch controls with saved profiles.
+  MIT Licence. Ruffle itself is (MIT OR Apache-2.0), loaded from jsDelivr.
+-->
+<style>
+  :root {
+    --bg: #101114; --panel: #1b1d22; --panel2: #25282f; --line: #343842;
+    --text: #f2f3f5; --dim: #9aa0ab; --accent: #0a84ff; --danger: #ff453a;
+    --ctl-opacity: 0.55;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body {
+    margin: 0; height: 100%; overflow: hidden; background: var(--bg); color: var(--text);
+    font: 16px/1.35 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif;
+    position: fixed; inset: 0; touch-action: none; overscroll-behavior: none;
+    -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
+  }
+
+  /* ---------- game stage ---------- */
+  #stage { position: absolute; background: #000; left: 0; top: env(safe-area-inset-top, 0px); }
+  @media (orientation: landscape) {
+    #stage { left: 50%; top: 50%; transform: translate(-50%, -50%); }
+  }
+  #stage ruffle-player { width: 100%; height: 100%; display: block; }
+  #stageMsg {
+    position: absolute; inset: 0; display: flex; flex-direction: column; gap: 12px;
+    align-items: center; justify-content: center; text-align: center; padding: 16px; color: var(--dim);
+  }
+  #stageMsg[hidden] { display: none; }
+
+  /* ---------- on-screen controls ---------- */
+  #controls { position: absolute; inset: 0; pointer-events: none; z-index: 10; }
+  #controls.hidden { display: none; }
+  .ctl {
+    position: absolute; transform: translate(-50%, -50%); pointer-events: auto; touch-action: none;
+    border-radius: 50%; border: 2px solid rgba(255,255,255,0.75); background: rgba(40,44,54,0.6);
+    color: #fff; display: flex; align-items: center; justify-content: center;
+    font-weight: 600; opacity: var(--ctl-opacity); overflow: hidden; white-space: nowrap;
+  }
+  .ctl.square { border-radius: 22%; }
+  .ctl.on { background: rgba(10,132,255,0.85); opacity: 0.95; }
+  .ctl.dpad { background: rgba(40,44,54,0.5); }
+  .ctl.dpad .arm {
+    position: absolute; width: 34%; height: 34%; display: flex; align-items: center; justify-content: center;
+    border-radius: 22%; background: rgba(255,255,255,0.14); font-size: 0.8em; pointer-events: none;
+  }
+  .ctl.dpad .arm.on { background: rgba(10,132,255,0.95); }
+  .ctl.dpad .up { left: 33%; top: 3%; } .ctl.dpad .down { left: 33%; bottom: 3%; }
+  .ctl.dpad .left { left: 3%; top: 33%; } .ctl.dpad .right { right: 3%; top: 33%; }
+  body.editing .ctl { opacity: 0.9; border-style: dashed; }
+  body.editing .ctl.selected { border-color: var(--accent); border-style: solid; box-shadow: 0 0 0 3px rgba(10,132,255,0.45); }
+
+  /* ---------- chrome: menu button, sheet, edit bar ---------- */
+  button, .btn {
+    font: inherit; color: var(--text); background: var(--panel2); border: 1px solid var(--line);
+    border-radius: 10px; min-height: 44px; min-width: 44px; padding: 0 14px; cursor: pointer;
+    display: inline-flex; align-items: center; justify-content: center; gap: 6px; touch-action: manipulation;
+  }
+  button:active, .btn:active { background: #323640; }
+  button.primary { background: var(--accent); border-color: var(--accent); }
+  button.danger { color: var(--danger); }
+  button.danger.armed { background: var(--danger); color: #fff; border-color: var(--danger); }
+  input[type=text], input[type=url], select {
+    font-size: 16px; /* 16px stops the iOS focus-zoom */
+    color: var(--text); background: #0e0f12; border: 1px solid var(--line); border-radius: 10px;
+    min-height: 44px; padding: 0 12px; width: 100%; -webkit-user-select: text; user-select: text;
+  }
+  input[type=range] { width: 100%; height: 44px; margin: 0; accent-color: var(--accent); touch-action: pan-y; }
+  input[type=checkbox] { width: 24px; height: 24px; accent-color: var(--accent); }
+  label.check { display: flex; align-items: center; gap: 10px; min-height: 44px; }
+
+  #menuBtn {
+    position: absolute; z-index: 30; right: calc(8px + env(safe-area-inset-right, 0px));
+    top: calc(8px + env(safe-area-inset-top, 0px)); width: 44px; padding: 0;
+    background: rgba(27,29,34,0.7); font-size: 20px;
+  }
+  body.editing #menuBtn { display: none; }
+
+  #sheet {
+    position: absolute; z-index: 40; inset: 0; background: rgba(0,0,0,0.5); display: none;
+  }
+  #sheet.open { display: block; }
+  #sheetBody {
+    position: absolute; right: 0; top: 0; bottom: 0; width: min(420px, 100%); background: var(--panel);
+    overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; touch-action: pan-y;
+    padding: calc(12px + env(safe-area-inset-top, 0px)) calc(14px + env(safe-area-inset-right, 0px))
+             calc(20px + env(safe-area-inset-bottom, 0px)) 14px;
+  }
+  #sheet h2 { font-size: 13px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--dim); margin: 18px 0 8px; }
+  #sheet .head { display: flex; align-items: center; justify-content: space-between; }
+  #sheet .head b { font-size: 20px; }
+  .row { display: flex; gap: 8px; margin: 8px 0; flex-wrap: wrap; }
+  .row > * { flex: 1 1 auto; }
+  .row > .fixed { flex: 0 0 auto; }
+  .note { color: var(--dim); font-size: 13px; margin: 6px 0; }
+  #library .item { display: flex; gap: 8px; align-items: center; margin: 6px 0; }
+  #library .item .name { flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #library .item button.name { justify-content: flex-start; }
+
+  #editBar {
+    position: absolute; z-index: 30; left: 0; right: 0; top: 0; display: none; background: rgba(27,29,34,0.94);
+    border-bottom: 1px solid var(--line);
+    padding: calc(8px + env(safe-area-inset-top, 0px)) calc(10px + env(safe-area-inset-right, 0px)) 8px
+             calc(10px + env(safe-area-inset-left, 0px));
+  }
+  body.editing #editBar { display: block; }
+  #editBar .row { margin: 0 0 6px; align-items: center; }
+  #editSel { display: none; }
+  #editSel.show { display: block; }
+  #editSel .field { display: flex; align-items: center; gap: 8px; flex: 1 1 140px; }
+  #editSel .field span { color: var(--dim); font-size: 13px; flex: 0 0 auto; }
+
+  #toast {
+    position: absolute; z-index: 60; left: 50%; bottom: calc(18px + env(safe-area-inset-bottom, 0px));
+    transform: translateX(-50%); background: rgba(50,54,64,0.96); padding: 10px 16px; border-radius: 12px;
+    max-width: 90%; text-align: center; opacity: 0; transition: opacity 0.2s; pointer-events: none;
+  }
+  #toast.show { opacity: 1; }
+  /* ?test=1 only: live stats from a test build of a game */
+  #testStats {
+    position: absolute; z-index: 25; left: calc(6px + env(safe-area-inset-left, 0px)); top: calc(6px + env(safe-area-inset-top, 0px));
+    background: rgba(0,0,0,0.7); color: #9f9; font: 12px/1.3 ui-monospace, Menlo, monospace; padding: 4px 8px; border-radius: 6px;
+    pointer-events: none; white-space: pre;
+  }
+  #testStats[hidden] { display: none; }
+  /* game speed */
+  #speedRow { flex-wrap: nowrap; gap: 6px; }
+  #speedRow button { flex: 1 1 0; min-width: 44px; padding: 0 4px; }
+  #speedRow button.on { background: var(--accent); border-color: var(--accent); }
+  #speedBadge {
+    position: absolute; z-index: 25; left: 50%; transform: translateX(-50%);
+    top: calc(8px + env(safe-area-inset-top, 0px)); background: rgba(10,132,255,0.85); color: #fff;
+    font-weight: 700; font-size: 15px; padding: 3px 10px; border-radius: 10px; pointer-events: none;
+  }
+  #speedBadge[hidden] { display: none; }
+  .hiddenFile { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+</style>
+</head>
+<body>
+
+<div id="stage">
+  <div id="stageMsg">
+    <div id="stageMsgText">No game loaded.</div>
+    <button id="stageMsgBtn" class="primary">Open a game</button>
+  </div>
+</div>
+
+<div id="controls"></div>
+
+<button id="menuBtn" aria-label="Menu">☰</button>
+
+<div id="editBar">
+  <div class="row">
+    <button id="addButton" class="fixed">＋ Button</button>
+    <button id="addDpad" class="fixed">＋ D-pad</button>
+    <span class="note" id="editHint" style="flex:1 1 80px;margin:0">Drag to move. Tap to edit.</span>
+    <button id="editDone" class="primary fixed">Done</button>
+  </div>
+  <div id="editSel">
+    <div class="row" id="rowButton">
+      <label class="field"><span>Label</span><input type="text" id="selLabel" maxlength="6" autocomplete="off" autocapitalize="off"></label>
+      <label class="field"><span>Key</span><select id="selKey"></select></label>
+    </div>
+    <div class="row" id="rowDpad">
+      <label class="field"><span>Keys</span><select id="selDpadKeys">
+        <option value="arrows">Arrow keys</option><option value="wasd">W A S D</option><option value="ijkl">I J K L</option>
+      </select></label>
+      <label class="check fixed"><input type="checkbox" id="selDiag"> Diagonals</label>
+    </div>
+    <div class="row">
+      <label class="field" style="flex:1 1 180px"><span>Size</span><input type="range" id="selSize" min="44" max="260" step="2"></label>
+      <label class="check fixed" id="selToggleWrap"><input type="checkbox" id="selToggle"> Toggle</label>
+      <label class="check fixed" id="selSquareWrap"><input type="checkbox" id="selSquare"> Square</label>
+      <button id="selDelete" class="danger fixed">Delete</button>
+    </div>
+  </div>
+</div>
+
+<div id="sheet">
+  <div id="sheetBody">
+    <div class="head"><b>Ruffle Touch</b><button id="sheetClose">Close</button></div>
+
+    <h2>Game</h2>
+    <div class="row">
+      <label class="btn primary">Open SWF file<input type="file" id="fileInput" class="hiddenFile"></label>
+    </div>
+    <div class="row">
+      <input type="url" id="urlInput" placeholder="or a URL, e.g. games/mygame.swf" autocomplete="off" autocapitalize="off" spellcheck="false">
+      <button id="urlLoad" class="fixed">Load</button>
+    </div>
+    <div class="note" id="nowPlaying"></div>
+    <div class="row" id="gameRow" hidden>
+      <button id="pauseBtn">Pause</button>
+      <button id="restartBtn">Restart</button>
+      <button id="stopBtn" class="danger">Stop game</button>
+    </div>
+    <div class="note" id="gameRowNote" hidden>The game keeps running while this menu is open. It pauses by itself when you leave the page.</div>
+    <div id="speedBox" hidden>
+      <div class="row" id="speedRow" role="group" aria-label="Game speed"></div>
+      <div class="note">Game speed. Sound plays at normal speed. A heavy game may not reach 4× or 8× — it runs as fast as the device manages (13 More Days in Hell tops out near 4× in its levels). Goes back to 1× when a game starts. You can also add Fast-forward (4×) or Slow-mo (½×) hold buttons in Edit layout.</div>
+    </div>
+    <div id="startupBox" hidden>
+      <div class="row" style="align-items:center">
+        <span class="fixed note" style="margin:0">Start-up</span>
+        <select id="startupSelect">
+          <option value="off">Normal (all intro screens)</option>
+          <option value="menu">Skip to main menu</option>
+          <option value="save">Continue latest save</option>
+        </select>
+      </div>
+      <div class="row"><button id="langResetBtn">Ask language again</button></div>
+      <div class="note">Skips the loading screen, splashes and language picker (it asks once, then remembers). Only works with games patched for it, such as the fixed 13 More Days in Hell. Takes effect the next time the game starts — tap Restart to apply now.</div>
+    </div>
+
+    <h2>Library on this device</h2>
+    <div id="library"></div>
+
+    <h2>Controls profile</h2>
+    <div class="row"><select id="profileSelect"></select></div>
+    <div class="row"><input type="text" id="profileName" maxlength="40" placeholder="Profile name" autocomplete="off"></div>
+    <div class="row">
+      <button id="profileEdit" class="primary">Edit layout</button>
+      <button id="profileNew">New</button>
+      <button id="profileDup">Duplicate</button>
+    </div>
+    <div class="row">
+      <button id="profileExport">Export</button>
+      <label class="btn">Import<input type="file" id="importInput" class="hiddenFile"></label>
+      <button id="profileDelete" class="danger">Delete</button>
+    </div>
+    <div class="note">The profile you pick while a game is open is remembered for that game.</div>
+
+    <h2>Display</h2>
+    <label class="check"><input type="checkbox" id="showControls" checked> Show on-screen controls</label>
+    <div class="row" style="align-items:center"><span class="fixed note" style="margin:0">Opacity</span><input type="range" id="opacity" min="15" max="100" step="5"></div>
+
+    <h2>Ruffle</h2>
+    <div class="row"><select id="ruffleSelect" aria-label="Ruffle version"></select></div>
+    <div class="row"><button id="ruffleSwitch" class="primary" disabled>Switch version (reloads page)</button></div>
+    <div class="note" id="ruffleInfo"></div>
+    <div class="note">The latest beta gets fixes first but can break; pick Latest stable or an older version if a game misbehaves. Your games, layouts and saves are kept. The game you're playing reopens after the switch if it's in your library.</div>
+  </div>
+</div>
+
+<div id="toast"></div>
+<div id="testStats" hidden></div>
+<div id="speedBadge" hidden></div>
+
+<script>
+(() => {
+  'use strict';
+
+  // Ruffle version: "nightly" (latest beta, the default), "latest" (latest stable) or an exact
+  // version such as 0.7.1 or 0.9.0-nightly.2026.12.18. Picked in the menu and kept on this device;
+  // ?ruffle=<version> in the page URL overrides it for that visit. jsDelivr resolves the two tags.
+  const RUFFLE_DEFAULT = 'nightly';
+  const RUFFLE_CHOICE_KEY = 'ruffleTouch.ruffleVersion';
+  const RUFFLE_REOPEN_KEY = 'ruffleTouch.reopen';
+  const VERSION_RE = /^(nightly|latest|\d+\.\d+\.\d+(-nightly\.\d{4}\.\d{2}\.\d{2})?)$/;
+  // Used when the live list can't be fetched (offline). Newest first.
+  const FALLBACK_STABLE = ['0.8.0', '0.7.1', '0.7.0', '0.6.0'];
+  const STORE_KEY = 'ruffleTouch.v1';
+  // ?test=1: lets a test build of a game (one with "rt" hooks) be driven from this page and
+  // shows its live frame time and triangle count. Ordinary games and normal use are unaffected.
+  const TEST_MODE = new URLSearchParams(location.search).get('test') === '1';
+  const DEFAULT_ASPECT = 550 / 400;
+
+  // ------------------------------------------------------------ game clock (speed control)
+  // Ruffle moves the game forward by the time between screen refreshes (requestAnimationFrame
+  // timestamps) and reads the time for getTimer()/timers from performance.now(). Both are
+  // replaced here, before Ruffle loads, with a clock that can run slower or faster than real time.
+  // Changing speed keeps the clock continuous, so nothing jumps. If the phone can't keep up,
+  // Ruffle drops the frames it can't run, so "Max" is simply as fast as the device manages.
+  // Sound still plays at normal pitch and speed.
+  // Measured in 13 More Days in Hell: speeds up to 4× scale exactly on light screens, and 4× is
+  // about the fastest its 3D levels go; past ~5× a game gets *slower*, because each frame is
+  // handed a big slice of time to catch up on. So the fastest setting offered is 8×.
+  const FF_SPEED = 4; // used by the Fast-forward hold button
+  const clock = (() => {
+    const realNow = performance.now.bind(performance);
+    const realRAF = window.requestAnimationFrame.bind(window);
+    let speed = 1, hold = null, baseReal = realNow(), baseVirt = baseReal;
+    const rate = () => (hold != null ? hold : speed);
+    const virt = (r) => baseVirt + (r - baseReal) * rate();
+    const rebase = () => { const r = realNow(); baseVirt = virt(r); baseReal = r; };
+    // The game clock must never step backwards (speed changes are rebased; this is a safety net).
+    let lastPerf = -Infinity, lastRaf = -Infinity;
+    const perfNow = () => { const v = virt(realNow()); if (v < lastPerf) return lastPerf; lastPerf = v; return v; };
+    try { Object.defineProperty(performance, 'now', { configurable: true, writable: true, value: perfNow }); }
+    catch (e) { try { performance.now = perfNow; } catch (e2) { /* clock stays real-time */ } }
+    window.requestAnimationFrame = (cb) => realRAF((t) => {
+      let v = virt(t); if (v < lastRaf) v = lastRaf; lastRaf = v;
+      cb(v);
+    });
+    return {
+      realNow,
+      get speed() { return speed; },
+      get rate() { return rate(); },
+      set(s) { rebase(); speed = s; },
+      // A held speed (fast-forward / slow-mo buttons) overrides the chosen one until released.
+      hold(s) { rebase(); hold = s; },
+    };
+  })();
+  const SPEEDS = [[0.25, '¼×'], [0.5, '½×'], [1, '1×'], [2, '2×'], [4, '4×'], [8, '8×']];
+  const speedLabel = (s) => (SPEEDS.find((x) => x[0] === s) || [s, s + '×'])[1];
+
+  const $ = (id) => document.getElementById(id);
+  const stage = $('stage'), layer = $('controls'), sheet = $('sheet');
+  const qs = new URLSearchParams(location.search);
+  let savedChoice = null;
+  try { savedChoice = localStorage.getItem(RUFFLE_CHOICE_KEY); } catch (e) { /* storage unavailable */ }
+  const urlChoice = VERSION_RE.test(qs.get('ruffle') || '') ? qs.get('ruffle') : null;
+  const ruffleVersion = urlChoice || (VERSION_RE.test(savedChoice || '') ? savedChoice : RUFFLE_DEFAULT);
+  const RUFFLE_SRC = 'https://cdn.jsdelivr.net/npm/@ruffle-rs/ruffle@' + ruffleVersion + '/ruffle.js';
+  const choiceName = (v) => (v === 'nightly' ? 'latest beta' : v === 'latest' ? 'latest stable' : v);
+
+  // ------------------------------------------------------------ toast
+  let toastTimer = 0;
+  function toast(msg, ms = 2600) {
+    const t = $('toast'); t.textContent = msg; t.classList.add('show');
+    clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), ms);
+  }
+
+  // In-page two-tap confirmation (no browser confirm dialogs).
+  function confirmTap(btn, action) {
+    const original = btn.textContent; let timer = 0;
+    btn.addEventListener('click', () => {
+      if (btn.classList.contains('armed')) {
+        clearTimeout(timer); btn.classList.remove('armed'); btn.textContent = original; action();
+      } else {
+        btn.classList.add('armed'); btn.textContent = 'Tap again';
+        timer = setTimeout(() => { btn.classList.remove('armed'); btn.textContent = original; }, 3000);
+      }
+    });
+  }
+
+  // ------------------------------------------------------------ keys
+  const KEYS = {}; const KEY_ORDER = [];
+  function addKey(id, label, key, keyCode) { KEYS[id] = { id, label, key, code: id, keyCode }; KEY_ORDER.push(id); }
+  addKey('ArrowUp', '↑', 'ArrowUp', 38); addKey('ArrowDown', '↓', 'ArrowDown', 40);
+  addKey('ArrowLeft', '←', 'ArrowLeft', 37); addKey('ArrowRight', '→', 'ArrowRight', 39);
+  addKey('Space', 'Space', ' ', 32); addKey('Enter', 'Enter', 'Enter', 13);
+  addKey('ShiftLeft', 'Shift', 'Shift', 16); addKey('ControlLeft', 'Ctrl', 'Control', 17);
+  addKey('Escape', 'Esc', 'Escape', 27); addKey('Tab', 'Tab', 'Tab', 9); addKey('Backspace', 'Bksp', 'Backspace', 8);
+  for (const c of 'ABCDEFGHIJKLMNOPQRSTUVWXYZ') addKey('Key' + c, c, c.toLowerCase(), c.charCodeAt(0));
+  for (let d = 0; d <= 9; d++) addKey('Digit' + d, String(d), String(d), 48 + d);
+  // Page actions rather than keys: these change the game clock while held (or toggled).
+  addKey('SpeedFF', '»', '', 0); KEYS.SpeedFF.special = FF_SPEED; KEYS.SpeedFF.menuName = '» Fast-forward 4× (hold)';
+  addKey('SpeedSlow', '½', '', 0); KEYS.SpeedSlow.special = 0.5; KEYS.SpeedSlow.menuName = '½ Slow-mo ½× (hold)';
+  const DPAD_SETS = {
+    arrows: ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'],
+    wasd: ['KeyW', 'KeyS', 'KeyA', 'KeyD'],
+    ijkl: ['KeyI', 'KeyK', 'KeyJ', 'KeyL'],
+  };
+
+  // ------------------------------------------------------------ profiles
+  let uid = 0;
+  const newId = () => 'c' + Date.now().toString(36) + (uid++).toString(36);
+  const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+  const num = (v, d) => (typeof v === 'number' && isFinite(v) ? v : d);
+
+  function makeButton(keyId, p, l, extra) {
+    return Object.assign({ id: newId(), type: 'button', key: keyId, label: KEYS[keyId].label, size: 68,
+      toggle: false, square: false, p: { x: p[0], y: p[1] }, l: { x: l[0], y: l[1] } }, extra || {});
+  }
+  function makeDpad(set) {
+    return { id: newId(), type: 'dpad', keys: set, size: 150, diag: true, p: { x: 0.24, y: 0.70 }, l: { x: 0.12, y: 0.66 } };
+  }
+  // Places 1–3 action buttons in an arc on the right-hand side.
+  const SPOTS_P = [[0.82, 0.76], [0.66, 0.85], [0.86, 0.58]];
+  const SPOTS_L = [[0.91, 0.70], [0.82, 0.86], [0.91, 0.42]];
+  function preset(name, dpadSet, keyIds) {
+    const controls = [];
+    if (dpadSet) controls.push(makeDpad(dpadSet));
+    keyIds.forEach((k, i) => controls.push(makeButton(k, SPOTS_P[i], SPOTS_L[i],
+      k === 'Space' ? { label: '␣' } : null)));
+    return { id: newId(), name, pz: 1, controls };
+  }
+  function builtInProfiles() {
+    return [
+      preset('Arrows + Space', 'arrows', ['Space']),
+      preset('Arrows + Z X C', 'arrows', ['KeyZ', 'KeyX', 'KeyC']),
+      preset('Arrows + A S D', 'arrows', ['KeyA', 'KeyS', 'KeyD']),
+      preset('WASD + Space (tap game to aim)', 'wasd', ['Space']),
+      preset('Mouse only (no buttons)', null, []),
+      chooseYourWeapon(),
+      mouseAimShooter(),
+    ];
+  }
+
+  // Game-specific profiles. `builtin` marks them so they are added to existing saves once,
+  // and `match` picks them automatically for a game file whose name fits.
+  // Top-down shooter: arrows move, a finger on the game aims and shoots (Ruffle treats it as the mouse).
+  function mouseAimShooter() {
+    const dpad = makeDpad('arrows');
+    // Touch aiming: a finger on the game only moves the crosshair (and turns at the edges);
+    // the Fire button shoots. Needs the patched game (it reads FlashVar rtTouch=1).
+    // Portrait is laid out for the short strip under the game on a phone (about 170–260px tall):
+    // weapons + Pause along the top, D-pad bottom-left, Fire bottom-right with actions around it.
+    dpad.p = { x: 0.19, y: 0.98 }; dpad.l = { x: 0.095, y: 0.70 }; dpad.size = 124;
+    const b = (k, label, p, l, size, square) => makeButton(k, p, l, { label, size, square: !!square });
+    const controls = [
+      dpad,
+      b('KeyF', 'Fire', [0.86, 0.98], [0.915, 0.80], 80),
+      b('KeyR', 'Reload', [0.68, 0.42], [0.955, 0.52], 52),
+      b('KeyX', 'Use', [0.62, 0.98], [0.80, 0.90], 52),
+      b('KeyH', 'Heal', [0.45, 0.80], [0.82, 0.62], 44),
+      b('KeyQ', 'Prev', [0.42, 0.40], [0.86, 0.26], 44, true),
+      b('KeyE', 'Next', [0.55, 0.40], [0.93, 0.26], 44, true),
+      b('KeyP', 'Pause', [0.93, 0.0], [0.17, 0.09], 44, true),
+    ];
+    // Weapons 1–6: one row along the top of the strip (portrait), a 2×3 block top-left (landscape).
+    for (let i = 0; i < 6; i++) controls.push(b('Digit' + (i + 1), String(i + 1),
+      [0.065 + i * 0.125, 0.0], [[0.04, 0.105][i % 2], [0.09, 0.22, 0.35][Math.floor(i / 2)]], 44, true));
+    return { id: newId(), name: '13 More Days in Hell', pz: 1, bv: 4, builtin: 'shooter1', match: 'moredaysinhell', touchAim: true, controls };
+  }
+
+  function chooseYourWeapon() {
+    const dpad = makeDpad('arrows');
+    dpad.p = { x: 0.24, y: 0.72 }; dpad.l = { x: 0.10, y: 0.68 }; dpad.size = 160;
+    const controls = [
+      dpad,
+      makeButton('KeyQ', [0.84, 0.60], [0.91, 0.58], { label: 'Fire', size: 84 }),
+      makeButton('KeyW', [0.66, 0.84], [0.91, 0.86], { label: 'Whip', size: 72 }),
+    ];
+    // Weapon keys 1–0: two rows of five under the game (portrait), corners (landscape).
+    const digits = ['Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Digit6', 'Digit7', 'Digit8', 'Digit9', 'Digit0'];
+    const LX = [0.04, 0.10, 0.16, 0.07, 0.13, 0.84, 0.90, 0.96, 0.87, 0.93];
+    const LY = [0.10, 0.10, 0.10, 0.24, 0.24, 0.26, 0.26, 0.26, 0.40, 0.40];
+    digits.forEach((k, i) => controls.push(makeButton(k,
+      [0.14 + (i % 5) * 0.18, i < 5 ? 0.12 : 0.31], [LX[i], LY[i]], { size: 48, square: true })));
+    return { id: newId(), name: 'Choose Your Weapon', pz: 1, bv: 2, builtin: 'cyw', match: 'chooseyourweapon', controls };
+  }
+
+  function cleanControl(c) {
+    if (!c || typeof c !== 'object') return null;
+    const pos = (o, dx, dy) => ({ x: clamp(num(o && o.x, dx), 0, 1), y: clamp(num(o && o.y, dy), 0, 1) });
+    const base = { id: newId(), size: clamp(num(c.size, 68), 44, 260), p: pos(c.p, 0.5, 0.8), l: pos(c.l, 0.5, 0.7) };
+    if (c.type === 'dpad') {
+      return Object.assign(base, { type: 'dpad', keys: DPAD_SETS[c.keys] ? c.keys : 'arrows', diag: c.diag !== false });
+    }
+    if (c.type === 'button' && KEYS[c.key]) {
+      return Object.assign(base, { type: 'button', key: c.key, label: String(c.label == null ? KEYS[c.key].label : c.label).slice(0, 6),
+        toggle: !!c.toggle, square: !!c.square });
+    }
+    return null;
+  }
+  function cleanProfile(p) {
+    if (!p || typeof p !== 'object' || !Array.isArray(p.controls)) return null;
+    const out = { id: newId(), name: String(p.name || 'Imported profile').slice(0, 40), pz: 1, controls: p.controls.map(cleanControl).filter(Boolean) };
+    // Older saves stored portrait y as a fraction of the whole screen; convert to the
+    // space below the game (assuming a typical phone where the game ends a third of the way down).
+    if (!p.pz) for (const c of out.controls) c.p.y = clamp((c.p.y - 0.336) / 0.664, 0.02, 0.98);
+    if (typeof p.builtin === 'string') out.builtin = p.builtin.slice(0, 40);
+    if (typeof p.match === 'string') out.match = p.match.slice(0, 80);
+    if (typeof p.bv === 'number') out.bv = p.bv;
+    if (p.touchAim === true) out.touchAim = true;
+    return out;
+  }
+
+  // startup: game name -> 'menu' | 'save' (start-up skipping for patched games; absent = normal)
+  let state = { profiles: [], activeId: null, gameProfiles: {}, opacity: 55, show: true, deletedBuiltins: [], startup: {} };
+  function loadState() {
+    try {
+      const raw = JSON.parse(localStorage.getItem(STORE_KEY) || 'null');
+      if (raw && Array.isArray(raw.profiles)) {
+        const idMap = {};
+        const profiles = raw.profiles.map((p) => { const c = cleanProfile(p); if (c && p.id) idMap[p.id] = c.id; return c; }).filter(Boolean);
+        if (profiles.length) {
+          state.profiles = profiles;
+          state.activeId = idMap[raw.activeId] || profiles[0].id;
+          state.gameProfiles = {};
+          for (const g in (raw.gameProfiles || {})) if (idMap[raw.gameProfiles[g]]) state.gameProfiles[g] = idMap[raw.gameProfiles[g]];
+          state.opacity = clamp(num(raw.opacity, 55), 15, 100);
+          state.show = raw.show !== false;
+          state.deletedBuiltins = Array.isArray(raw.deletedBuiltins) ? raw.deletedBuiltins.filter((x) => typeof x === 'string') : [];
+          state.startup = {};
+          for (const g in (raw.startup || {})) if (raw.startup[g] === 'menu' || raw.startup[g] === 'save') state.startup[g] = raw.startup[g];
+        }
+      }
+    } catch (e) { /* storage unavailable or corrupt: fall back to defaults */ }
+    if (!state.profiles.length) { state.profiles = builtInProfiles(); state.activeId = state.profiles[0].id; }
+    // Upgrade built-in game profiles saved from an older layout (e.g. Choose Your Weapon v1,
+    // which covered the game on short screens and called Fire "Use").
+    const fresh = builtInProfiles().filter((x) => x.builtin);
+    for (const pr of state.profiles) {
+      const f = fresh.find((x) => x.builtin === pr.builtin);
+      if (f && (pr.bv || 0) < f.bv) { pr.controls = f.controls; pr.bv = f.bv; pr.name = f.name; pr.match = f.match; pr.touchAim = f.touchAim; }
+    }
+    // Add any game profile this save is missing, unless you deleted it yourself.
+    // (Older versions marked a profile "added" before saving it, so a reload could lose it.)
+    for (const b of fresh) {
+      if (!state.deletedBuiltins.includes(b.builtin) && !state.profiles.some((x) => x.builtin === b.builtin)) state.profiles.push(b);
+    }
+    saveState();
+  }
+  function saveState() {
+    try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); } catch (e) { /* private mode etc. */ }
+  }
+  const activeProfile = () => state.profiles.find((p) => p.id === state.activeId) || state.profiles[0];
+
+  // ------------------------------------------------------------ Ruffle hook
+  let player = null, api = null, aspect = DEFAULT_ASPECT, currentGame = null, ruffleState = 'loading';
+  const held = new Map(); // key id -> number of controls holding it
+
+  function focusPlayer() {
+    if (!player) return;
+    // Ruffle only accepts keys while its element has focus.
+    if (document.activeElement !== player) { try { player.focus({ preventScroll: true }); } catch (e) {} }
+  }
+  const speedHolds = new Set(); // special keys currently held
+  function applySpeedHold() {
+    // Fast-forward wins if both are held.
+    let s = null;
+    for (const id of speedHolds) { const v = KEYS[id].special; if (s == null || v > s) s = v; }
+    clock.hold(s); refreshSpeedUI();
+  }
+  function sendKey(keyId, down) {
+    const k = KEYS[keyId]; if (!k) return;
+    if (k.special !== undefined) { if (down) speedHolds.add(keyId); else speedHolds.delete(keyId); applySpeedHold(); return; }
+    if (!player) return;
+    focusPlayer();
+    const ev = new KeyboardEvent(down ? 'keydown' : 'keyup', {
+      key: k.key, code: k.code, keyCode: k.keyCode, which: k.keyCode, bubbles: true, cancelable: true, composed: true,
+    });
+    if (ev.keyCode !== k.keyCode) {
+      try { Object.defineProperty(ev, 'keyCode', { get: () => k.keyCode }); Object.defineProperty(ev, 'which', { get: () => k.keyCode }); } catch (e) {}
+    }
+    player.dispatchEvent(ev); // bubbles to window, where Ruffle listens
+  }
+  function press(keyId) {
+    const n = held.get(keyId) || 0; held.set(keyId, n + 1);
+    if (n === 0) sendKey(keyId, true);
+  }
+  function release(keyId) {
+    const n = held.get(keyId) || 0; if (n <= 0) return;
+    if (n === 1) { held.delete(keyId); sendKey(keyId, false); } else held.set(keyId, n - 1);
+  }
+  function releaseAll() {
+    for (const keyId of Array.from(held.keys())) sendKey(keyId, false);
+    held.clear();
+    layer.querySelectorAll('.on').forEach((el) => el.classList.remove('on'));
+  }
+
+  function showStageMsg(text, btnText, btnAction) {
+    $('stageMsgText').textContent = text;
+    const b = $('stageMsgBtn');
+    if (btnText) { b.hidden = false; b.textContent = btnText; b.onclick = btnAction; } else b.hidden = true;
+    $('stageMsg').hidden = false;
+  }
+
+  function loadRuffle() {
+    ruffleState = 'loading';
+    $('ruffleInfo').textContent = 'Loading Ruffle…';
+    window.RufflePlayer = window.RufflePlayer || {};
+    window.RufflePlayer.config = {
+      autoplay: 'on', unmuteOverlay: 'visible', splashScreen: false, letterbox: 'on',
+      contextMenu: 'rightClickOnly', // long-press on a phone must not open Ruffle's menu
+      logLevel: qs.get('log') || 'error',
+    };
+    // Test builds talk to this page through ExternalInterface, which Ruffle only allows when asked.
+    if (TEST_MODE) window.RufflePlayer.config.allowScriptAccess = true;
+    const s = document.createElement('script');
+    s.src = RUFFLE_SRC;
+    s.onload = () => {
+      ruffleState = 'ready';
+      let real = '';
+      try { real = window.RufflePlayer.newest().version || ''; } catch (e) { /* older API */ }
+      $('ruffleInfo').textContent = 'Using Ruffle ' + (real || ruffleVersion)
+        + (ruffleVersion === 'nightly' || ruffleVersion === 'latest' ? ' (' + choiceName(ruffleVersion) + ')' : '')
+        + (urlChoice ? ' — set by the page address' : '') + '.';
+      if (pendingGame) { const g = pendingGame; pendingGame = null; startGame(g); }
+      else if (!currentGame) showStageMsg('No game loaded.', 'Open a game', openSheet);
+    };
+    s.onerror = () => {
+      ruffleState = 'failed'; s.remove();
+      $('ruffleInfo').textContent = 'Ruffle ' + choiceName(ruffleVersion) + ' could not be downloaded.';
+      showStageMsg("Can't download Ruffle (" + choiceName(ruffleVersion) + ") from the CDN. Check your connection, or pick another version in the menu — profiles and the layout editor still work.",
+        'Try again', loadRuffle);
+    };
+    document.head.appendChild(s);
+  }
+
+  // Some preview sandboxes (about:srcdoc) replace fetch with a version that posts the request to
+  // the parent frame; URL/Request objects can't be posted, so Ruffle fails with "DataCloneError".
+  // Hand fetch plain strings instead. Harmless on a normally hosted page.
+  if (location.href === 'about:srcdoc' && typeof window.fetch === 'function') {
+    const realFetch = window.fetch.bind(window);
+    window.fetch = (input, init) => {
+      if (input instanceof URL) return realFetch(input.href, init);
+      if (typeof Request !== 'undefined' && input instanceof Request) {
+        const o = Object.assign({ method: input.method, headers: Object.fromEntries(input.headers.entries()),
+          credentials: input.credentials, mode: input.mode, redirect: input.redirect }, init || {});
+        if (o.method === 'GET' || o.method === 'HEAD' || o.body !== undefined) return realFetch(input.url, o);
+        return input.arrayBuffer().then((body) => realFetch(input.url, Object.assign(o, { body })));
+      }
+      return realFetch(input, init);
+    };
+  }
+
+  // Ruffle sometimes crashes the first time a game starts in a fresh page and then works on the
+  // next try. Watch the first few seconds; on a crash, log the error and start the game once more.
+  function watchForCrash(p, game) {
+    const started = Date.now();
+    const timer = setInterval(() => {
+      if (player !== p) { clearInterval(timer); return; }
+      const panic = p.shadowRoot && p.shadowRoot.querySelector('#panic');
+      if (panic) {
+        clearInterval(timer);
+        const details = p.shadowRoot.querySelector('textarea');
+        console.warn('[Ruffle Touch] Ruffle crashed starting "' + game.name + '"' + (game.retried ? ' (after a retry)' : '') + ':\n' + (details ? details.value : panic.textContent));
+        if (!game.retried) { toast('Ruffle crashed while starting — trying again…'); setTimeout(() => startGame(Object.assign({}, game, { retried: true })), 300); }
+      } else if (Date.now() - started > 15000) clearInterval(timer);
+    }, 400);
+  }
+
+  let pendingGame = null;
+  // game = { name, data?: ArrayBuffer, url?: string }
+  function startGame(game) {
+    if (ruffleState !== 'ready') {
+      pendingGame = game;
+      if (ruffleState === 'failed') loadRuffle();
+      toast('Waiting for Ruffle to load…');
+      return;
+    }
+    releaseAll();
+    if (player) { try { player.remove(); } catch (e) {} player = null; api = null; }
+    clock.set(1); // every game starts at normal speed
+    let p;
+    try {
+      p = window.RufflePlayer.newest().createPlayer();
+    } catch (e) {
+      showStageMsg('Ruffle failed to start: ' + (e && e.message || e), 'Open a game', openSheet); return;
+    }
+    player = p;
+    api = typeof p.ruffle === 'function' ? p.ruffle() : p;
+    aspect = DEFAULT_ASPECT; currentGame = game;
+    $('stageMsg').hidden = true;
+    stage.appendChild(p);
+    p.addEventListener('loadedmetadata', () => {
+      const m = api.metadata || p.metadata;
+      if (m && m.width > 0 && m.height > 0) { aspect = m.width / m.height; layout(); }
+    });
+    // Restore the profile last used with this game.
+    const remembered = state.gameProfiles[game.name];
+    if (remembered && state.profiles.some((x) => x.id === remembered)) state.activeId = remembered;
+    else {
+      const key = game.name.toLowerCase().replace(/[^a-z0-9]/g, '');
+      const fit = state.profiles.find((x) => x.match && key.includes(x.match));
+      if (fit) { state.activeId = fit.id; state.gameProfiles[game.name] = fit.id; toast('Using the "' + fit.name + '" controls'); }
+    }
+    const opts = game.data ? { data: new Uint8Array(game.data.slice(0)), swfFileName: game.name } : { url: game.url };
+    // Start-up skipping and touch aiming are passed to the game as FlashVars; games without the
+    // patch ignore them. Touch aiming comes from the controls profile (its Fire button needs it).
+    const params = {};
+    game.touchAim = !!activeProfile().touchAim;
+    if (game.touchAim) params.rtTouch = '1';
+    if (state.startup[game.name]) params.rtStart = state.startup[game.name];
+    if (game.langReset) params.rtLang = 'reset';
+    if (Object.keys(params).length) opts.parameters = params;
+    Promise.resolve().then(() => api.load(opts)).catch((e) => {
+      showStageMsg('Could not load "' + game.name + '": ' + (e && e.message || e), 'Open a game', openSheet);
+    });
+    watchForCrash(p, game);
+    $('nowPlaying').textContent = 'Now playing: ' + game.name;
+    refreshGameRow();
+    layout(); renderControls(); refreshProfileUI(); saveState();
+  }
+
+  // ------------------------------------------------------------ layout
+  const orient = () => (window.innerWidth > window.innerHeight ? 'l' : 'p');
+  function layout() {
+    const W = window.innerWidth, H = window.innerHeight;
+    let w, h;
+    if (W > H) { h = H; w = h * aspect; if (w > W) { w = W; h = w / aspect; } }
+    else { w = W; h = Math.min(w / aspect, H * 0.58); }
+    stage.style.width = Math.round(w) + 'px'; stage.style.height = Math.round(h) + 'px';
+    positionControls();
+  }
+  // Portrait: controls live in the space below the game, so they never cover it.
+  // Landscape: the whole screen (the game sits in the middle).
+  function zone(o) {
+    if (o === 'l') return { top: 0, h: window.innerHeight };
+    const top = Math.min(stage.getBoundingClientRect().bottom, window.innerHeight - 120);
+    return { top, h: window.innerHeight - top };
+  }
+  const yToPx = (o, y) => { const z = zone(o); return z.top + y * z.h; };
+  const pxToY = (o, px) => { const z = zone(o); return (px - z.top) / z.h; };
+  // Puts a control at its saved spot, nudged so the whole control stays inside its area.
+  function place(el, c, o) {
+    const z = zone(o), half = c.size / 2;
+    const x = clamp(c[o].x * window.innerWidth, half, Math.max(half, window.innerWidth - half));
+    const y = clamp(yToPx(o, c[o].y), z.top + half, Math.max(z.top + half, z.top + z.h - half));
+    el.style.left = x + 'px'; el.style.top = y + 'px';
+  }
+  function positionControls() {
+    const o = orient(), prof = activeProfile();
+    for (const c of prof.controls) {
+      const el = layer.querySelector('[data-id="' + c.id + '"]'); if (!el) continue;
+      el.style.width = el.style.height = c.size + 'px';
+      place(el, c, o);
+      el.style.fontSize = (c.type === 'dpad' ? Math.max(13, Math.round(c.size * 0.2))
+        // Shrink long labels (e.g. "Reload") so they fit inside the button.
+        : Math.max(11, Math.round(Math.min(c.size * 0.3, c.size * 1.25 / Math.max(1, [...c.label].length))))) + 'px';
+    }
+  }
+
+  // ------------------------------------------------------------ controls
+  let editing = false, selectedId = null, drag = null;
+
+  function renderControls() {
+    releaseAll();
+    layer.textContent = '';
+    for (const c of activeProfile().controls) layer.appendChild(buildControl(c));
+    positionControls();
+    layer.classList.toggle('hidden', !state.show && !editing);
+    document.documentElement.style.setProperty('--ctl-opacity', String(state.opacity / 100));
+  }
+
+  function buildControl(c) {
+    const el = document.createElement('div');
+    el.className = 'ctl ' + c.type + (c.square ? ' square' : '') + (c.id === selectedId && editing ? ' selected' : '');
+    el.dataset.id = c.id;
+    if (c.type === 'button') el.textContent = c.label;
+    else for (const [cls, ch] of [['up', '▲'], ['down', '▼'], ['left', '◀'], ['right', '▶']]) {
+      const a = document.createElement('div'); a.className = 'arm ' + cls; a.textContent = ch; el.appendChild(a);
+    }
+    // Stops the iOS long-press magnifier / text selection on controls.
+    el.addEventListener('touchstart', (e) => e.preventDefault(), { passive: false });
+    el.addEventListener('contextmenu', (e) => e.preventDefault());
+    if (c.type === 'button') wireButton(el, c); else wireDpad(el, c);
+    wireEditDrag(el, c);
+    return el;
+  }
+
+  function wireButton(el, c) {
+    const pointers = new Set(); let toggled = false;
+    el.addEventListener('pointerdown', (e) => {
+      if (editing) return;
+      e.preventDefault();
+      try { el.setPointerCapture(e.pointerId); } catch (err) {}
+      pointers.add(e.pointerId);
+      if (pointers.size !== 1) return;
+      if (c.toggle) {
+        toggled = !toggled; el.classList.toggle('on', toggled);
+        if (toggled) press(c.key); else release(c.key);
+      } else { el.classList.add('on'); press(c.key); }
+    });
+    const up = (e) => {
+      if (!pointers.delete(e.pointerId) || pointers.size) return;
+      if (!c.toggle) { el.classList.remove('on'); release(c.key); }
+    };
+    el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up);
+  }
+
+  function wireDpad(el, c) {
+    let pid = null; const active = new Set();
+    const arms = { up: el.querySelector('.up'), down: el.querySelector('.down'), left: el.querySelector('.left'), right: el.querySelector('.right') };
+    const keyFor = (dir) => DPAD_SETS[c.keys][['up', 'down', 'left', 'right'].indexOf(dir)];
+    function apply(want) {
+      for (const d of Array.from(active)) if (!want.has(d)) { active.delete(d); arms[d].classList.remove('on'); release(keyFor(d)); }
+      for (const d of want) if (!active.has(d)) { active.add(d); arms[d].classList.add('on'); press(keyFor(d)); }
+    }
+    function update(e) {
+      const r = el.getBoundingClientRect();
+      const dx = e.clientX - (r.left + r.width / 2), dy = e.clientY - (r.top + r.height / 2);
+      const want = new Set();
+      if (Math.hypot(dx, dy) > r.width * 0.09) {
+        if (c.diag) {
+          const sector = Math.round(Math.atan2(dy, dx) / (Math.PI / 4)); // -4..4, 0 = right
+          const s = ((sector % 8) + 8) % 8;
+          if (s === 7 || s === 0 || s === 1) want.add('right');
+          if (s >= 1 && s <= 3) want.add('down');
+          if (s >= 3 && s <= 5) want.add('left');
+          if (s >= 5 && s <= 7) want.add('up');
+        } else if (Math.abs(dx) > Math.abs(dy)) want.add(dx > 0 ? 'right' : 'left');
+        else want.add(dy > 0 ? 'down' : 'up');
+      }
+      apply(want);
+    }
+    el.addEventListener('pointerdown', (e) => {
+      if (editing || pid !== null) return; // a second finger must not steal the pad
+      e.preventDefault(); pid = e.pointerId;
+      try { el.setPointerCapture(pid); } catch (err) {}
+      update(e);
+    });
+    el.addEventListener('pointermove', (e) => { if (e.pointerId === pid) update(e); });
+    const up = (e) => { if (e.pointerId !== pid) return; pid = null; apply(new Set()); };
+    el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up);
+  }
+
+  // Edit mode: drag a control around; a second touch can't steal an in-progress drag.
+  function wireEditDrag(el, c) {
+    el.addEventListener('pointerdown', (e) => {
+      if (!editing || drag) return;
+      e.preventDefault();
+      try { el.setPointerCapture(e.pointerId); } catch (err) {}
+      const o = orient();
+      drag = { pid: e.pointerId, id: c.id, ox: e.clientX - c[o].x * window.innerWidth, oy: e.clientY - yToPx(o, c[o].y) };
+      select(c.id);
+    });
+    el.addEventListener('pointermove', (e) => {
+      if (!drag || drag.pid !== e.pointerId || drag.id !== c.id) return;
+      const o = orient();
+      c[o].x = clamp((e.clientX - drag.ox) / window.innerWidth, 0.02, 0.98);
+      c[o].y = clamp(pxToY(o, e.clientY - drag.oy), 0.02, 0.98);
+      place(el, c, o);
+    });
+    const end = (e) => { if (drag && drag.pid === e.pointerId) { drag = null; saveState(); } };
+    el.addEventListener('pointerup', end); el.addEventListener('pointercancel', end);
+  }
+
+  // ------------------------------------------------------------ edit bar
+  const selected = () => activeProfile().controls.find((c) => c.id === selectedId) || null;
+  function select(id) {
+    selectedId = id;
+    layer.querySelectorAll('.ctl').forEach((el) => el.classList.toggle('selected', el.dataset.id === id));
+    const c = selected();
+    $('editSel').classList.toggle('show', !!c);
+    if (!c) return;
+    const isBtn = c.type === 'button';
+    $('rowButton').style.display = isBtn ? '' : 'none';
+    $('rowDpad').style.display = isBtn ? 'none' : '';
+    $('selToggleWrap').style.display = $('selSquareWrap').style.display = isBtn ? '' : 'none';
+    $('selSize').value = c.size;
+    if (isBtn) { $('selLabel').value = c.label; $('selKey').value = c.key; $('selToggle').checked = c.toggle; $('selSquare').checked = c.square; }
+    else { $('selDpadKeys').value = c.keys; $('selDiag').checked = c.diag; }
+  }
+  function setEditing(on) {
+    editing = on; drag = null; releaseAll();
+    document.body.classList.toggle('editing', on);
+    if (!on) selectedId = null;
+    renderControls(); select(selectedId);
+    if (on) closeSheet();
+    saveState();
+  }
+  function rebuildSelected() {
+    const c = selected(); if (!c) return;
+    const old = layer.querySelector('[data-id="' + c.id + '"]');
+    if (old) old.replaceWith(buildControl(c));
+    positionControls(); saveState();
+  }
+
+  for (const id of KEY_ORDER) {
+    const o = document.createElement('option'); o.value = id;
+    o.textContent = KEYS[id].menuName || (KEYS[id].label + (KEYS[id].label.length === 1 && id.startsWith('Arrow') ? ' Arrow' : ''));
+    $('selKey').appendChild(o);
+  }
+  $('addButton').onclick = () => {
+    const o = orient(), c = makeButton('Space', [0.5, 0.5], [0.5, 0.6], { label: '␣' });
+    activeProfile().controls.push(c); renderControls(); select(c.id); saveState();
+  };
+  $('addDpad').onclick = () => {
+    const c = makeDpad('arrows'); c.p = { x: 0.3, y: 0.5 }; c.l = { x: 0.2, y: 0.6 };
+    activeProfile().controls.push(c); renderControls(); select(c.id); saveState();
+  };
+  $('editDone').onclick = () => setEditing(false);
+  $('selLabel').oninput = () => { const c = selected(); if (c) { c.label = $('selLabel').value.slice(0, 6); rebuildSelected(); } };
+  $('selKey').onchange = () => {
+    const c = selected(); if (!c) return;
+    const wasDefault = c.label === KEYS[c.key].label || c.label === '␣';
+    c.key = $('selKey').value;
+    if (wasDefault) { c.label = c.key === 'Space' ? '␣' : KEYS[c.key].label; $('selLabel').value = c.label; }
+    rebuildSelected();
+  };
+  $('selDpadKeys').onchange = () => { const c = selected(); if (c) { c.keys = $('selDpadKeys').value; rebuildSelected(); } };
+  $('selDiag').onchange = () => { const c = selected(); if (c) { c.diag = $('selDiag').checked; rebuildSelected(); } };
+  $('selToggle').onchange = () => { const c = selected(); if (c) { c.toggle = $('selToggle').checked; rebuildSelected(); } };
+  $('selSquare').onchange = () => { const c = selected(); if (c) { c.square = $('selSquare').checked; rebuildSelected(); } };
+  $('selSize').oninput = () => { const c = selected(); if (c) { c.size = Number($('selSize').value); positionControls(); } };
+  $('selSize').onchange = saveState;
+  $('selDelete').onclick = () => {
+    const p = activeProfile(); p.controls = p.controls.filter((c) => c.id !== selectedId);
+    selectedId = null; renderControls(); select(null); saveState();
+  };
+
+  // ------------------------------------------------------------ menu sheet
+  function openSheet() { releaseAll(); refreshProfileUI(); refreshLibrary(); refreshGameRow(); fillRuffleSelect(); fetchVersions(); sheet.classList.add('open'); }
+
+  // ------------------------------------------------------------ pause / stop
+  const isPlaying = () => { try { return !!(api && api.isPlaying); } catch (e) { return false; } };
+  function refreshGameRow() {
+    const on = !!player;
+    $('gameRow').hidden = $('gameRowNote').hidden = $('startupBox').hidden = $('speedBox').hidden = !on;
+    refreshSpeedUI();
+    $('pauseBtn').textContent = isPlaying() ? 'Pause' : 'Resume';
+    if (currentGame) $('startupSelect').value = state.startup[currentGame.name] || 'off';
+  }
+  // ------------------------------------------------------------ game speed
+  for (const [s, label] of SPEEDS) {
+    const b = document.createElement('button'); b.textContent = label; b.dataset.speed = String(s);
+    b.setAttribute('aria-label', label.replace('×', ' times speed'));
+    b.onclick = () => setSpeed(s);
+    $('speedRow').appendChild(b);
+  }
+  function refreshSpeedUI() {
+    for (const b of $('speedRow').children) b.classList.toggle('on', Number(b.dataset.speed) === clock.speed);
+    const r = clock.rate, badge = $('speedBadge');
+    badge.hidden = r === 1 || !player;
+    badge.textContent = (r > 1 ? '» ' : '') + speedLabel(r);
+  }
+  function setSpeed(s) { clock.set(s); refreshSpeedUI(); }
+
+  // Starts the current game again from the beginning (extra: one-off options such as langReset).
+  function restartGame(extra) {
+    if (!currentGame) return;
+    const g = { name: currentGame.name, data: currentGame.data, url: currentGame.url };
+    closeSheet(); startGame(Object.assign(g, extra || {}));
+  }
+  $('restartBtn').onclick = () => restartGame();
+  $('startupSelect').onchange = () => {
+    if (!currentGame) return;
+    const v = $('startupSelect').value;
+    if (v === 'off') delete state.startup[currentGame.name]; else state.startup[currentGame.name] = v;
+    saveState(); toast('Applies next start — tap Restart to use it now');
+  };
+  $('langResetBtn').onclick = () => {
+    if (!currentGame) return;
+    if (!state.startup[currentGame.name]) { toast('Turn on a Start-up option first'); return; }
+    restartGame({ langReset: true }); toast('Restarting — pick a language');
+  };
+  // Ruffle's public API calls these suspend()/resume(); older builds used pause()/play().
+  function pauseGame() {
+    if (api && isPlaying()) { releaseAll(); try { (api.suspend || api.pause).call(api); } catch (e) {} }
+    refreshGameRow();
+  }
+  function resumeGame() {
+    if (api && !isPlaying()) { try { (api.resume || api.play).call(api); } catch (e) {} }
+    refreshGameRow();
+  }
+  function stopGame() {
+    releaseAll();
+    if (player) {
+      try { if (api && api.destroy) api.destroy(); } catch (e) {}
+      try { player.remove(); } catch (e) {}
+    }
+    player = null; api = null; currentGame = null; aspect = DEFAULT_ASPECT;
+    $('nowPlaying').textContent = '';
+    showStageMsg('No game loaded.', 'Open a game', openSheet);
+    layout(); refreshGameRow(); toast('Game stopped');
+  }
+  $('pauseBtn').onclick = () => { if (isPlaying()) pauseGame(); else resumeGame(); };
+  confirmTap($('stopBtn'), stopGame);
+  function closeSheet() { sheet.classList.remove('open'); if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); }
+  $('menuBtn').onclick = openSheet;
+  $('sheetClose').onclick = closeSheet;
+  sheet.addEventListener('click', (e) => { if (e.target === sheet) closeSheet(); });
+
+  function refreshProfileUI() {
+    const sel = $('profileSelect'); sel.textContent = '';
+    for (const p of state.profiles) { const o = document.createElement('option'); o.value = p.id; o.textContent = p.name; sel.appendChild(o); }
+    sel.value = activeProfile().id;
+    $('profileName').value = activeProfile().name;
+    $('opacity').value = state.opacity; $('showControls').checked = state.show;
+  }
+  function setActive(id) {
+    const wasTouch = currentGame ? !!currentGame.touchAim : null;
+    state.activeId = id;
+    if (currentGame && wasTouch !== !!activeProfile().touchAim) {
+      toast(activeProfile().touchAim ? 'This layout aims by touch — tap Restart to switch the game over'
+        : 'Tap Restart so touching the game fires again', 4000);
+    }
+    if (currentGame) state.gameProfiles[currentGame.name] = id;
+    selectedId = null; renderControls(); refreshProfileUI(); saveState();
+  }
+  $('profileSelect').onchange = () => setActive($('profileSelect').value);
+  $('profileName').oninput = () => {
+    const p = activeProfile(); p.name = $('profileName').value.slice(0, 40) || 'Untitled';
+    const o = $('profileSelect').selectedOptions[0]; if (o) o.textContent = p.name;
+    saveState();
+  };
+  $('profileEdit').onclick = () => setEditing(true);
+  $('profileNew').onclick = () => {
+    const p = { id: newId(), name: 'New profile', pz: 1, controls: [] };
+    state.profiles.push(p); setActive(p.id); toast('New empty profile — tap Edit layout to add controls');
+  };
+  $('profileDup').onclick = () => {
+    const p = cleanProfile(JSON.parse(JSON.stringify(activeProfile()))); p.name = (activeProfile().name + ' copy').slice(0, 40);
+    state.profiles.push(p); setActive(p.id); toast('Duplicated');
+  };
+  confirmTap($('profileDelete'), () => {
+    if (state.profiles.length <= 1) { toast('Keep at least one profile'); return; }
+    const gone = state.activeId;
+    const goneProfile = state.profiles.find((p) => p.id === gone);
+    if (goneProfile && goneProfile.builtin && !state.deletedBuiltins.includes(goneProfile.builtin)) state.deletedBuiltins.push(goneProfile.builtin);
+    state.profiles = state.profiles.filter((p) => p.id !== gone);
+    for (const g in state.gameProfiles) if (state.gameProfiles[g] === gone) delete state.gameProfiles[g];
+    setActive(state.profiles[0].id); toast('Profile deleted');
+  });
+  $('profileExport').onclick = () => {
+    const p = activeProfile();
+    const blob = new Blob([JSON.stringify({ ruffleTouchProfile: 1, name: p.name, controls: p.controls }, null, 2)], { type: 'application/json' });
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
+    a.download = p.name.replace(/[^\w\- ]+/g, '').trim().replace(/\s+/g, '_') + '.rtprofile.json';
+    document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+  };
+  $('importInput').onchange = async () => {
+    const f = $('importInput').files[0]; $('importInput').value = ''; if (!f) return;
+    try {
+      const p = cleanProfile(JSON.parse(await f.text()));
+      if (!p) throw new Error('not a profile file');
+      state.profiles.push(p); setActive(p.id); toast('Imported "' + p.name + '"');
+    } catch (e) { toast('Import failed: ' + (e && e.message || e)); }
+  };
+  $('opacity').oninput = () => { state.opacity = Number($('opacity').value); document.documentElement.style.setProperty('--ctl-opacity', String(state.opacity / 100)); };
+  $('opacity').onchange = saveState;
+  $('showControls').onchange = () => { state.show = $('showControls').checked; renderControls(); saveState(); };
+
+  // ------------------------------------------------------------ game library (IndexedDB)
+  let dbPromise = null;
+  function db() {
+    if (!dbPromise) dbPromise = new Promise((resolve, reject) => {
+      let req;
+      try { req = indexedDB.open('ruffleTouch', 1); } catch (e) { reject(e); return; }
+      req.onupgradeneeded = () => req.result.createObjectStore('games', { keyPath: 'name' });
+      req.onsuccess = () => resolve(req.result); req.onerror = () => reject(req.error);
+    });
+    return dbPromise;
+  }
+  async function idb(mode, fn) {
+    const d = await db();
+    return new Promise((resolve, reject) => {
+      const tx = d.transaction('games', mode); const req = fn(tx.objectStore('games'));
+      tx.oncomplete = () => resolve(req && req.result); tx.onerror = tx.onabort = () => reject(tx.error);
+    });
+  }
+  async function refreshLibrary() {
+    const box = $('library'); let names;
+    try { names = await idb('readonly', (s) => s.getAllKeys()); }
+    catch (e) { box.innerHTML = '<div class="note">The library isn\'t available in this browser mode. Games still play, they just aren\'t kept.</div>'; return; }
+    box.textContent = '';
+    if (!names.length) { box.innerHTML = '<div class="note">Games you open are kept here so you don\'t have to pick the file again.</div>'; return; }
+    for (const name of names) {
+      const row = document.createElement('div'); row.className = 'item';
+      const play = document.createElement('button'); play.className = 'name'; play.textContent = '▶ ' + name;
+      play.onclick = async () => {
+        try { const rec = await idb('readonly', (s) => s.get(name)); closeSheet(); startGame({ name, data: rec.data }); }
+        catch (e) { toast('Could not read that game'); }
+      };
+      const del = document.createElement('button'); del.className = 'danger'; del.textContent = 'Remove';
+      confirmTap(del, async () => { try { await idb('readwrite', (s) => s.delete(name)); } catch (e) {} refreshLibrary(); });
+      row.append(play, del); box.appendChild(row);
+    }
+  }
+  $('fileInput').onchange = async () => {
+    const f = $('fileInput').files[0]; $('fileInput').value = ''; if (!f) return;
+    let data;
+    try { data = await f.arrayBuffer(); } catch (e) { toast('Could not read that file'); return; }
+    const sig = new Uint8Array(data.slice(0, 3)); const tag = String.fromCharCode(sig[0] || 0, sig[1] || 0, sig[2] || 0);
+    if (!['FWS', 'CWS', 'ZWS'].includes(tag)) { toast("That doesn't look like a SWF file"); return; }
+    try { await idb('readwrite', (s) => s.put({ name: f.name, data, added: Date.now() })); } catch (e) { /* library unavailable */ }
+    closeSheet(); startGame({ name: f.name, data });
+  };
+  function loadUrl(url) {
+    url = String(url || '').trim(); if (!url) return;
+    const name = decodeURIComponent(url.split(/[?#]/)[0].split('/').pop() || url);
+    closeSheet(); startGame({ name, url });
+  }
+  $('urlLoad').onclick = () => loadUrl($('urlInput').value);
+  $('urlInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') loadUrl($('urlInput').value); });
+
+  // ------------------------------------------------------------ Ruffle version picker
+  // Live list from jsDelivr (cached for this visit); falls back to a built-in list offline.
+  let liveVersions = null;
+  try { liveVersions = JSON.parse(sessionStorage.getItem('ruffleTouch.versions') || 'null'); } catch (e) { /* ignore */ }
+  function fetchVersions() {
+    if (liveVersions || !window.fetch) return;
+    fetch('https://data.jsdelivr.com/v1/packages/npm/@ruffle-rs/ruffle').then((r) => r.json()).then((d) => {
+      const all = (d.versions || []).map((x) => x.version).filter((v) => VERSION_RE.test(v));
+      const newer = (v) => { const m = v.match(/^(\d+)\.(\d+)\./); return m && (+m[1] > 0 || +m[2] >= 6); };
+      liveVersions = {
+        tags: d.tags || {},
+        stable: all.filter((v) => !v.includes('-') && newer(v)),
+        beta: all.filter((v) => v.includes('-nightly')).slice(0, 30),
+      };
+      try { sessionStorage.setItem('ruffleTouch.versions', JSON.stringify(liveVersions)); } catch (e) { /* ignore */ }
+      fillRuffleSelect();
+    }).catch(() => { /* offline: keep the built-in list */ });
+  }
+  function fillRuffleSelect() {
+    const sel = $('ruffleSelect'), keep = sel.value; sel.textContent = '';
+    const add = (parent, v, label) => { const o = document.createElement('option'); o.value = v; o.textContent = label; parent.appendChild(o); };
+    const tags = (liveVersions && liveVersions.tags) || {};
+    add(sel, 'nightly', 'Latest beta' + (tags.nightly ? ' (' + tags.nightly + ')' : ''));
+    add(sel, 'latest', 'Latest stable' + (tags.latest ? ' (' + tags.latest + ')' : ''));
+    const g1 = document.createElement('optgroup'); g1.label = 'Stable versions';
+    for (const v of (liveVersions ? liveVersions.stable : FALLBACK_STABLE)) add(g1, v, v);
+    sel.appendChild(g1);
+    if (liveVersions && liveVersions.beta.length) {
+      const g2 = document.createElement('optgroup'); g2.label = 'Beta builds (newest first)';
+      for (const v of liveVersions.beta) add(g2, v, v);
+      sel.appendChild(g2);
+    }
+    if (![...sel.options].some((o) => o.value === ruffleVersion)) add(sel, ruffleVersion, ruffleVersion);
+    sel.value = [...sel.options].some((o) => o.value === keep) ? keep : ruffleVersion;
+    refreshRuffleSwitch();
+  }
+  function refreshRuffleSwitch() {
+    const v = $('ruffleSelect').value, b = $('ruffleSwitch');
+    b.disabled = v === ruffleVersion;
+    b.textContent = b.disabled ? 'In use' : 'Switch to ' + choiceName(v) + ' (reloads page)';
+  }
+  $('ruffleSelect').onchange = refreshRuffleSwitch;
+  $('ruffleSwitch').onclick = () => {
+    const v = $('ruffleSelect').value; if (!VERSION_RE.test(v)) return;
+    try { localStorage.setItem(RUFFLE_CHOICE_KEY, v); } catch (e) { toast('Could not save the choice on this device'); return; }
+    // Reopen the current game after the reload (library games by name; URL games stay in the address).
+    try {
+      if (currentGame && currentGame.data) sessionStorage.setItem(RUFFLE_REOPEN_KEY, currentGame.name);
+      else sessionStorage.removeItem(RUFFLE_REOPEN_KEY);
+    } catch (e) { /* ignore */ }
+    releaseAll(); saveState();
+    // A ?ruffle= in the address would override the new choice, so drop it.
+    if (qs.has('ruffle')) { qs.delete('ruffle'); const q = qs.toString(); history.replaceState(null, '', location.pathname + (q ? '?' + q : '') + location.hash); }
+    location.reload();
+  };
+
+  // ------------------------------------------------------------ test mode (?test=1)
+  // A test build calls rtHookReady() once its hooks are registered; after that its functions
+  // (rtState, rtGo, rtPose, rtSet, rtStats, rtIsolate, rtMap) are callable on the player element.
+  if (TEST_MODE) {
+    const t = {
+      ready: false,
+      get player() { return player; },
+      has(name) { return !!(player && typeof player[name] === 'function'); },
+      call(name, ...args) {
+        if (!t.has(name)) throw new Error('hook "' + name + '" not available (is this a test build?)');
+        return player[name](...args);
+      },
+    };
+    t.clock = clock; t.setSpeed = (v) => setSpeed(v);
+    window.rtTest = t;
+    window.rtHookReady = () => { t.ready = true; toast('Test hooks connected'); };
+    const box = $('testStats'); box.hidden = false; box.textContent = 'test mode: waiting for hooks…';
+    let lastFrame = -1, lastT = clock.realNow();
+    setInterval(() => {
+      if (!t.has('rtStats')) { box.textContent = player ? 'test mode: no hooks in this game' : 'test mode: no game'; return; }
+      try {
+        const s = t.call('rtStats'), now = clock.realNow();
+        const fps = lastFrame >= 0 ? (s.frame - lastFrame) * 1000 / (now - lastT) : 0;
+        lastFrame = s.frame; lastT = now;
+        box.textContent = 'fps ' + fps.toFixed(1) + '  frame ' + (s.avgMs || 0).toFixed(0) + 'ms\n'
+          + 'tris ' + (s.tris < 0 ? 'n/a' : s.tris) + (s.maxTris > 0 ? '  (max ' + s.maxTris + ')' : '');
+      } catch (e) { box.textContent = 'test mode: ' + (e && e.message || e); }
+    }, 1000);
+  }
+
+  // ------------------------------------------------------------ boot
+  loadState();
+  layout(); renderControls(); refreshProfileUI();
+  window.addEventListener('resize', layout);
+  window.addEventListener('orientationchange', () => setTimeout(layout, 250));
+  window.addEventListener('blur', releaseAll);
+  // Leaving the page (home screen, another app, another tab) pauses the game so it doesn't
+  // keep playing sound and using battery. It stays paused until you tap play or Resume.
+  document.addEventListener('visibilitychange', () => { if (document.hidden) { releaseAll(); pauseGame(); } });
+  window.addEventListener('pagehide', () => pauseGame());
+  document.addEventListener('gesturestart', (e) => e.preventDefault()); // no pinch-zoom of the page
+  showStageMsg('Loading Ruffle…');
+  loadRuffle();
+  let reopen = null;
+  try { reopen = sessionStorage.getItem(RUFFLE_REOPEN_KEY); sessionStorage.removeItem(RUFFLE_REOPEN_KEY); } catch (e) { /* ignore */ }
+  if (qs.get('swf')) { const u = qs.get('swf'); pendingGame = { name: decodeURIComponent(u.split(/[?#]/)[0].split('/').pop() || u), url: u }; }
+  else if (reopen) {
+    // Just switched Ruffle version: reopen the game that was playing, from the library.
+    idb('readonly', (st) => st.get(reopen)).then((rec) => {
+      if (!rec) { openSheet(); return; }
+      const g = { name: reopen, data: rec.data };
+      if (ruffleState === 'ready') startGame(g); else pendingGame = g;
+    }).catch(() => openSheet());
+  }
+  else openSheet();
+})();
+</script>
+</body>
+</html>

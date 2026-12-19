@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#101114">
+<title>SWF Patcher — Ruffle Touch</title>
+<!--
+  SWF Patcher: applies a BPS patch to a Flash game on your own device (iPhone included).
+  The game file never leaves the device. SWFs are usually zlib-compressed, so the patch is made
+  against the *decompressed* file: this page unpacks the SWF, applies the patch (checking CRC32s
+  of the original, the result and the patch), and packs it again.
+  MIT Licence.
+-->
+<style>
+  :root { --bg:#101114; --panel:#1b1d22; --panel2:#25282f; --line:#343842; --text:#f2f3f5; --dim:#9aa0ab; --accent:#0a84ff; --ok:#30d158; --bad:#ff453a; }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  body { margin:0; background:var(--bg); color:var(--text); font:16px/1.45 -apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",Roboto,sans-serif;
+         padding: calc(16px + env(safe-area-inset-top,0px)) calc(16px + env(safe-area-inset-right,0px)) calc(24px + env(safe-area-inset-bottom,0px)) calc(16px + env(safe-area-inset-left,0px)); }
+  main { max-width: 560px; margin: 0 auto; }
+  h1 { font-size: 24px; margin: 0 0 4px; }
+  .dim { color: var(--dim); font-size: 14px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 14px; margin: 14px 0; }
+  .card h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--dim); margin: 0 0 8px; }
+  .btn, button { font: inherit; color: var(--text); background: var(--panel2); border: 1px solid var(--line); border-radius: 10px;
+         min-height: 44px; min-width: 44px; padding: 0 16px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; cursor: pointer; touch-action: manipulation; }
+  .btn.primary, button.primary { background: var(--accent); border-color: var(--accent); }
+  button:disabled { opacity: .45; cursor: default; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 8px; }
+  .hiddenFile { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+  label.check { display: flex; align-items: center; gap: 10px; min-height: 44px; }
+  input[type=checkbox] { width: 24px; height: 24px; accent-color: var(--accent); }
+  .status { margin-top: 8px; font-size: 15px; white-space: pre-wrap; word-break: break-word; }
+  .status.ok { color: var(--ok); } .status.bad { color: var(--bad); }
+  a { color: var(--accent); }
+  code { font-size: 13px; background: #0e0f12; padding: 1px 5px; border-radius: 5px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>SWF Patcher</h1>
+  <div class="dim">Applies a patch to your own copy of a Flash game, right here on your device. Nothing is uploaded.</div>
+
+  <div class="card">
+    <h2>1 · Your original game</h2>
+    <div class="row"><label class="btn primary">Choose .swf file<input type="file" id="swfInput" class="hiddenFile"></label></div>
+    <div class="status" id="swfStatus">No file chosen.</div>
+  </div>
+
+  <div class="card">
+    <h2>2 · Patch</h2>
+    <div class="status" id="patchStatus">Pick your game first — the matching patch is found automatically.</div>
+    <div class="row"><label class="btn">Use my own .bps patch<input type="file" id="bpsInput" class="hiddenFile"></label></div>
+  </div>
+
+  <div class="card">
+    <h2>3 · Patch it</h2>
+    <label class="check"><input type="checkbox" id="compress" checked> Compress the result (smaller file)</label>
+    <div class="row"><button id="go" class="primary" disabled>Apply patch</button></div>
+    <div class="status" id="goStatus"></div>
+    <div class="row" id="outRow" hidden>
+      <a class="btn primary" id="download">Download patched game</a>
+      <button id="toLibrary">Add to Ruffle Touch library</button>
+    </div>
+    <div class="dim" id="outNote"></div>
+  </div>
+
+  <div class="dim">Patches come from <code>patches/manifest.json</code> next to this page. <a href="./">Open Ruffle Touch</a></div>
+</main>
+
+<script>
+// CORE-START — shared with the round-trip test (no DOM in here)
+const SwfBps = (() => {
+  const TABLE = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
+  function crc32(u8, start = 0, end = u8.length) {
+    let c = 0xFFFFFFFF;
+    for (let i = start; i < end; i++) c = TABLE[(c ^ u8[i]) & 0xFF] ^ (c >>> 8);
+    return (c ^ 0xFFFFFFFF) >>> 0;
+  }
+  const hex = (n) => n.toString(16).padStart(8, '0');
+
+  async function pipe(u8, stream) {
+    const out = new Response(new Blob([u8]).stream().pipeThrough(stream));
+    return new Uint8Array(await out.arrayBuffer());
+  }
+  const inflate = (u8) => pipe(u8, new DecompressionStream('deflate')); // zlib format, as in CWS
+  const deflate = (u8) => pipe(u8, new CompressionStream('deflate'));
+
+  // The "raw" form a patch is made against: the 8-byte header (with the CWS signature) followed by
+  // the decompressed body. An uncompressed FWS file gives the same raw bytes once its "F" is a "C".
+  async function swfToRaw(swf) {
+    const sig = String.fromCharCode(swf[0], swf[1], swf[2]);
+    if (sig === 'CWS') {
+      const body = await inflate(swf.subarray(8));
+      const raw = new Uint8Array(8 + body.length); raw.set(swf.subarray(0, 8)); raw.set(body, 8); return raw;
+    }
+    if (sig === 'FWS') { const raw = swf.slice(); raw[0] = 0x43; return raw; }
+    if (sig === 'ZWS') throw new Error('This SWF is LZMA-compressed (ZWS), which this patcher does not read.');
+    throw new Error("That doesn't look like a SWF file.");
+  }
+  async function rawToSwf(raw, compress) {
+    if (!compress || typeof CompressionStream === 'undefined') { const out = raw.slice(); out[0] = 0x46; return out; } // FWS
+    const body = await deflate(raw.subarray(8));
+    const out = new Uint8Array(8 + body.length); out.set(raw.subarray(0, 8)); out[0] = 0x43; out.set(body, 8); return out;
+  }
+
+  // BPS (beat patch system), as specified by byuu / Flips: "BPS1", source size, target size,
+  // metadata, actions, then CRC32 of source, target and patch.
+  function applyBps(src, patch) {
+    if (patch.length < 19 || String.fromCharCode(patch[0], patch[1], patch[2], patch[3]) !== 'BPS1') throw new Error('Not a BPS patch.');
+    const end = patch.length - 12;
+    const u32 = (o) => (patch[o] | patch[o + 1] << 8 | patch[o + 2] << 16 | patch[o + 3] << 24) >>> 0;
+    const want = { src: u32(end), dst: u32(end + 4), patch: u32(end + 8) };
+    if (crc32(patch, 0, patch.length - 4) !== want.patch) throw new Error('The patch file is damaged (checksum mismatch).');
+    let p = 4;
+    const num = () => { let data = 0, shift = 1; for (;;) { const x = patch[p++]; data += (x & 0x7F) * shift; if (x & 0x80) break; shift *= 128; data += shift; } return data; };
+    const srcSize = num(), dstSize = num(), metaSize = num(); p += metaSize;
+    if (src.length !== srcSize || crc32(src) !== want.src) {
+      const e = new Error('This patch is for a different copy of the game.'); e.code = 'SOURCE'; e.got = hex(crc32(src)); e.want = hex(want.src); throw e;
+    }
+    const dst = new Uint8Array(dstSize);
+    let out = 0, srcRel = 0, dstRel = 0;
+    while (p < end) {
+      const d = num(), len = (d >>> 2) + 1, cmd = d & 3; // d fits in 2^53, >>> is fine below 2^32
+      if (out + len > dstSize) throw new Error('The patch is damaged (writes past the end).');
+      if (cmd === 0) { dst.set(src.subarray(out, out + len), out); out += len; }            // SourceRead
+      else if (cmd === 1) { dst.set(patch.subarray(p, p + len), out); p += len; out += len; } // TargetRead
+      else {
+        const v = num(), off = (v & 1 ? -1 : 1) * Math.floor(v / 2);
+        if (cmd === 2) { srcRel += off; dst.set(src.subarray(srcRel, srcRel + len), out); srcRel += len; out += len; } // SourceCopy
+        else { dstRel += off; for (let i = 0; i < len; i++) dst[out++] = dst[dstRel++]; }                             // TargetCopy (may overlap)
+      }
+    }
+    if (out !== dstSize || crc32(dst) !== want.dst) throw new Error('The result failed its checksum — nothing was produced.');
+    return dst;
+  }
+
+  async function patchSwf(swf, bps, compress) {
+    const raw = await swfToRaw(swf);
+    const outRaw = applyBps(raw, bps);
+    return rawToSwf(outRaw, compress);
+  }
+  return { crc32, hex, swfToRaw, rawToSwf, applyBps, patchSwf };
+})();
+if (typeof module !== 'undefined') module.exports = SwfBps;
+// CORE-END
+
+(() => {
+  if (typeof document === 'undefined') return;
+  const $ = (id) => document.getElementById(id);
+  let swf = null, swfName = '', bps = null, patchInfo = null, result = null, resultName = '', manifest = null;
+  const say = (id, text, kind) => { const el = $(id); el.textContent = text; el.className = 'status' + (kind ? ' ' + kind : ''); };
+  const mb = (n) => (n / 1048576).toFixed(1) + ' MB';
+  if (typeof DecompressionStream === 'undefined') say('swfStatus', 'This browser is too old to unpack SWF files (needs iOS 16.4 or newer).', 'bad');
+
+  async function loadManifest() {
+    if (manifest) return manifest;
+    const r = await fetch('patches/manifest.json', { cache: 'no-cache' });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    return (manifest = await r.json());
+  }
+  function refresh() { $('go').disabled = !(swf && bps); }
+
+  $('swfInput').onchange = async () => {
+    const f = $('swfInput').files[0]; $('swfInput').value = ''; if (!f) return;
+    $('outRow').hidden = true; $('outNote').textContent = ''; say('goStatus', '');
+    const head = new Uint8Array(await f.slice(0, 3).arrayBuffer());
+    if (!['FWS', 'CWS', 'ZWS'].includes(String.fromCharCode(...head))) { swf = null; refresh(); say('swfStatus', '“' + f.name + '” isn’t a SWF file.', 'bad'); return; }
+    swf = new Uint8Array(await f.arrayBuffer()); swfName = f.name;
+    say('swfStatus', 'Reading “' + f.name + '” (' + mb(f.size) + ')…');
+    let raw;
+    try { raw = await SwfBps.swfToRaw(swf); } catch (e) { swf = null; refresh(); say('swfStatus', e.message, 'bad'); return; }
+    const crc = SwfBps.hex(SwfBps.crc32(raw));
+    say('swfStatus', '“' + f.name + '” — ' + mb(f.size) + ', checksum ' + crc + '.', 'ok');
+    if (bps && patchInfo && patchInfo.custom) { refresh(); return; }
+    try {
+      const m = await loadManifest();
+      patchInfo = (m.patches || []).find((x) => x.sourceRawCrc32 === crc) || null;
+      if (!patchInfo) { bps = null; refresh(); say('patchStatus', 'No patch here matches this copy of the game (checksum ' + crc + '). If you have a .bps for it, use “Use my own .bps patch”.', 'bad'); return; }
+      say('patchStatus', 'Found: ' + patchInfo.game + ' ' + patchInfo.version + ' — downloading…');
+      const r = await fetch(patchInfo.file, { cache: 'no-cache' });
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      bps = new Uint8Array(await r.arrayBuffer());
+      say('patchStatus', patchInfo.game + ' ' + patchInfo.version + ': ' + patchInfo.description, 'ok');
+    } catch (e) {
+      bps = null; say('patchStatus', 'Couldn’t download the patch list (' + (e.message || e) + '). Check your connection, or use your own .bps patch.', 'bad');
+    }
+    refresh();
+  };
+
+  $('bpsInput').onchange = async () => {
+    const f = $('bpsInput').files[0]; $('bpsInput').value = ''; if (!f) return;
+    const data = new Uint8Array(await f.arrayBuffer());
+    if (String.fromCharCode(...data.subarray(0, 4)) !== 'BPS1') { say('patchStatus', '“' + f.name + '” isn’t a BPS patch.', 'bad'); return; }
+    bps = data; patchInfo = { custom: true, outputName: f.name.replace(/\.bps$/i, '') + '-patched.swf' };
+    say('patchStatus', 'Using your patch “' + f.name + '” (' + (data.length / 1024).toFixed(1) + ' KB).', 'ok'); refresh();
+  };
+
+  $('go').onclick = async () => {
+    $('go').disabled = true; $('outRow').hidden = true; say('goStatus', 'Patching…');
+    try {
+      result = await SwfBps.patchSwf(swf, bps, $('compress').checked);
+      resultName = patchInfo.outputName || swfName.replace(/\.swf$/i, '') + '-patched.swf';
+      const a = $('download'); if (a.href) URL.revokeObjectURL(a.href);
+      a.href = URL.createObjectURL(new Blob([result], { type: 'application/x-shockwave-flash' })); a.download = resultName;
+      say('goStatus', 'Done — “' + resultName + '” (' + mb(result.length) + '). The result passed its checksum.', 'ok');
+      $('outRow').hidden = false;
+      $('outNote').textContent = 'On iPhone, Download saves to Files (Downloads). Add to library works when this page is opened from the same site as Ruffle Touch.';
+    } catch (e) {
+      say('goStatus', e.message + (e.code === 'SOURCE' ? '\nYour file: ' + e.got + ', patch expects: ' + e.want : ''), 'bad');
+    }
+    refresh();
+  };
+
+  // Ruffle Touch keeps games in IndexedDB "ruffleTouch" → store "games" (same site only).
+  $('toLibrary').onclick = () => {
+    if (!result) return;
+    let req;
+    try { req = indexedDB.open('ruffleTouch', 1); } catch (e) { say('goStatus', 'This browser mode has no storage for a library.', 'bad'); return; }
+    req.onupgradeneeded = () => req.result.createObjectStore('games', { keyPath: 'name' });
+    req.onerror = () => say('goStatus', 'Couldn’t open the library: ' + req.error, 'bad');
+    req.onsuccess = () => {
+      const tx = req.result.transaction('games', 'readwrite');
+      tx.objectStore('games').put({ name: resultName, data: result.buffer.slice(result.byteOffset, result.byteOffset + result.length), added: Date.now() });
+      tx.oncomplete = () => say('goStatus', 'Added “' + resultName + '” to your Ruffle Touch library. Open Ruffle Touch and pick it under Library.', 'ok');
+      tx.onerror = () => say('goStatus', 'Couldn’t save to the library: ' + tx.error, 'bad');
+    };
+  };
+})();
+</script>
+</body>
+</html>

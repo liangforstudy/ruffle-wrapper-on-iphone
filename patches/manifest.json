@@ -1,0 +1,16 @@
+{
+  "patches": [
+    {
+      "id": "13mdih-v4",
+      "game": "13 More Days in Hell",
+      "version": "v4",
+      "file": "patches/13-more-days-in-hell/v4.bps",
+      "description": "Fixes 3D textures in Ruffle, adds start-up skipping (menu / continue save) and touch aiming with a Fire button.",
+      "sourceSha256": "508e8d348ee05b30a90bf5d8feb5eabc8a7a2b21487bedbff53a64d2e921628a",
+      "sourceSize": 5897714,
+      "sourceRawCrc32": "0ae47b88",
+      "targetRawCrc32": "dcb21cf5",
+      "outputName": "13-more-days-in-hell-ruffle-fix-v4.swf"
+    }
+  ]
+}
