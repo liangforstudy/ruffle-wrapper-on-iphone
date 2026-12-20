@@ -38,6 +38,7 @@ Patches are standard **BPS** files made against the *decompressed* SWF (SWFs are
 | Game | Patch | Original needed |
 |---|---|---|
 | 13 More Days in Hell | [`v4.bps`](patches/13-more-days-in-hell/v4.bps) (22 KB) | 5,897,714 bytes, SHA-256 `508e8d34…921628a` |
+| 13 More Days in Hell | [`days-7-13.bps`](patches/13-more-days-in-hell/days-7-13.bps) (234 KB) | the v4 result (checksum `dcb21cf5`) |
 
 **13 More Days in Hell v4**
 - **3D textures render correctly in Ruffle** (works around a Ruffle limitation; tested on Ruffle 0.7.1, 0.8.0 and 0.9.0-nightly.2026.12.18, the published versions as of December 2026). These versions ignore the perspective data of `Graphics.drawTriangles`, so walls and floors smeared. The engine's texture material now cuts each surface into thin equal-depth bands drawn with ordinary bitmap fills (about 1 px error, steady when turning).
@@ -47,6 +48,11 @@ Patches are standard **BPS** files made against the *decompressed* SWF (SWFs are
 ## Roadmap and test tools
 
 See [ROADMAP.md](ROADMAP.md): the Days 7–13 mod for 13 More Days in Hell (tutorial Day 7, secret Day 13) and the planned seeded random-days mode. For agents and testers: `index.html?test=1&day=N` starts dev builds on day N, [`tools/ruffle_test.py`](tools/ruffle_test.py) drives a SWF in headless Chrome, and [`tools/13mdih-days/`](tools/13mdih-days/) has the level generator.
+
+**13 More Days in Hell — Days 7–13** (applies on top of v4)
+- Seven new days: a short tutorial Day 7, Days 8–11, Day 12 as the normal last day, and a secret, hard Day 13 behind Day 12's hidden walls. See [ROADMAP.md](ROADMAP.md).
+- In the patcher, start from your original: after v4 is applied, tap **Next: apply Days 7–13 (on v4)**. Or choose a v4 copy you already have.
+- New quest and Guardian text is English only.
 
 ## Licence
 

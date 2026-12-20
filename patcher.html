@@ -26,6 +26,7 @@
          min-height: 44px; min-width: 44px; padding: 0 16px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; cursor: pointer; touch-action: manipulation; }
   .btn.primary, button.primary { background: var(--accent); border-color: var(--accent); }
   button:disabled { opacity: .45; cursor: default; }
+  [hidden] { display: none !important; }
   .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 8px; }
   .hiddenFile { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
   label.check { display: flex; align-items: center; gap: 10px; min-height: 44px; }
@@ -61,6 +62,7 @@
     <div class="row" id="outRow" hidden>
       <a class="btn primary" id="download">Download patched game</a>
       <button id="toLibrary">Add to Ruffle Touch library</button>
+      <button id="nextPatch" class="primary" hidden></button>
     </div>
     <div class="dim" id="outNote"></div>
   </div>
@@ -206,8 +208,43 @@ if (typeof module !== 'undefined') module.exports = SwfBps;
       say('goStatus', 'Done — “' + resultName + '” (' + mb(result.length) + '). The result passed its checksum.', 'ok');
       $('outRow').hidden = false;
       $('outNote').textContent = 'On iPhone, Download saves to Files (Downloads). Add to library works when this page is opened from the same site as Ruffle Touch.';
+      offerNextPatch();
     } catch (e) {
       say('goStatus', e.message + (e.code === 'SOURCE' ? '\nYour file: ' + e.got + ', patch expects: ' + e.want : ''), 'bad');
+    }
+    refresh();
+  };
+
+  // A patch can build on another one (e.g. Days 7-13 needs v4). If the result matches the source
+  // of another patch in the manifest, offer to apply that one next without choosing files again.
+  let nextInfo = null;
+  async function offerNextPatch() {
+    const b = $('nextPatch'); b.hidden = true; nextInfo = null;
+    if (!manifest || !result) return;
+    try {
+      const crc = SwfBps.hex(SwfBps.crc32(await SwfBps.swfToRaw(result)));
+      nextInfo = (manifest.patches || []).find((x) => x.sourceRawCrc32 === crc) || null;
+    } catch (e) { nextInfo = null; }
+    if (!nextInfo) return;
+    b.textContent = 'Next: apply ' + nextInfo.version;
+    b.hidden = false;
+  }
+  $('nextPatch').onclick = async () => {
+    if (!nextInfo || !result) return;
+    const info = nextInfo;
+    $('nextPatch').hidden = true; $('outRow').hidden = true;
+    swf = result; swfName = resultName; result = null;
+    bps = null; patchInfo = null; refresh();
+    say('swfStatus', 'Using “' + swfName + '” (' + mb(swf.length) + ') from the last step.', 'ok');
+    say('goStatus', '');
+    say('patchStatus', 'Found: ' + info.game + ' ' + info.version + ' — downloading…');
+    try {
+      const r = await fetch(info.file, { cache: 'no-cache' });
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      bps = new Uint8Array(await r.arrayBuffer()); patchInfo = info;
+      say('patchStatus', info.game + ' ' + info.version + ': ' + info.description, 'ok');
+    } catch (e) {
+      bps = null; say('patchStatus', 'Couldn’t download the next patch (' + (e.message || e) + ').', 'bad');
     }
     refresh();
   };

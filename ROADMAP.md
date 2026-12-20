@@ -16,8 +16,9 @@ The original game shipped six days ("Chapter I – The First Six Days") and ends
 
 Status: done and tested headlessly (every day loads, each day hands over to the next, both Day 12 exits work, Day 13 ends the game). Not yet play-tested by hand on iPhone. Quest and Guardian text is English only.
 
+Available as a patch: [`patches/13-more-days-in-hell/days-7-13.bps`](patches/13-more-days-in-hell/days-7-13.bps), applied on top of v4 (the patcher offers it right after v4).
+
 Next for this mod:
-- Publish it as a BPS patch (v4 → Days 7–13) in `patches/`, so the SWF Patcher can apply it.
 - Play-test on iPhone: difficulty, fake-wall look, performance.
 - Translations for the new quest and Guardian lines (fr, es, pt, de).
 

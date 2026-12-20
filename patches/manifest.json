@@ -11,6 +11,16 @@
       "sourceRawCrc32": "0ae47b88",
       "targetRawCrc32": "dcb21cf5",
       "outputName": "13-more-days-in-hell-ruffle-fix-v4.swf"
+    },
+    {
+      "id": "13mdih-days-7-13",
+      "game": "13 More Days in Hell",
+      "version": "Days 7–13 (on v4)",
+      "file": "patches/13-more-days-in-hell/days-7-13.bps",
+      "description": "Adds Days 7–13: a short tutorial Day 7, Days 8–11, Day 12 as the normal last day, and a secret, hard Day 13 behind Day 12's hidden walls. Apply to the v4 result.",
+      "sourceRawCrc32": "dcb21cf5",
+      "targetRawCrc32": "19878a95",
+      "outputName": "13-more-days-in-hell-days-7-13.swf"
     }
   ]
 }
