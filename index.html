@@ -668,6 +668,8 @@
     if (game.touchAim) params.rtTouch = '1';
     if (state.startup[game.name]) params.rtStart = state.startup[game.name];
     if (game.langReset) params.rtLang = 'reset';
+    // Test mode: ?day=N is passed to dev builds as rtDay (New Game starts on that day).
+    if (TEST_MODE && /^\d{1,2}$/.test(qs.get('day') || '')) params.rtDay = qs.get('day');
     if (Object.keys(params).length) opts.parameters = params;
     Promise.resolve().then(() => api.load(opts)).catch((e) => {
       showStageMsg('Could not load "' + game.name + '": ' + (e && e.message || e), 'Open a game', openSheet);
@@ -1129,6 +1131,8 @@
   // ------------------------------------------------------------ test mode (?test=1)
   // A test build calls rtHookReady() once its hooks are registered; after that its functions
   // (rtState, rtGo, rtPose, rtSet, rtStats, rtIsolate, rtMap) are callable on the player element.
+  // 13 More Days in Hell dev build: rtState() -> {day, actionsToDo, actionsTotal, i, j},
+  // rtGo(i, j) teleports to a map tile, rtQuest() finishes the day's quest. Add ?day=N to start there.
   if (TEST_MODE) {
     const t = {
       ready: false,

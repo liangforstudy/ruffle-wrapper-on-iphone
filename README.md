@@ -44,6 +44,10 @@ Patches are standard **BPS** files made against the *decompressed* SWF (SWFs are
 - **Start-up skipping** (Ruffle Touch → Start-up: Skip to main menu / Continue latest save): presses PLAY, skips the splashes, and remembers the language you pick the first time.
 - **Touch aiming** (the built-in "13 More Days in Hell" controls profile): touching the game only aims and turns; the **Fire** button shoots. Other profiles keep tap-to-fire.
 
+## Roadmap and test tools
+
+See [ROADMAP.md](ROADMAP.md): the Days 7–13 mod for 13 More Days in Hell (tutorial Day 7, secret Day 13) and the planned seeded random-days mode. For agents and testers: `index.html?test=1&day=N` starts dev builds on day N, [`tools/ruffle_test.py`](tools/ruffle_test.py) drives a SWF in headless Chrome, and [`tools/13mdih-days/`](tools/13mdih-days/) has the level generator.
+
 ## Licence
 
 MIT (see [LICENSE](LICENSE)) for this repository's code and patches. Ruffle is MIT/Apache-2.0 and is loaded from jsDelivr. Games belong to their authors and are not included.

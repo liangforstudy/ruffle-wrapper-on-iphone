@@ -1,0 +1,12 @@
+<!doctype html><html><body style="margin:0;background:#000">
+<div id="c" style="width:640px;height:360px"></div>
+<script>window.RufflePlayer={config:{autoplay:"on",unmuteOverlay:"hidden",splashScreen:false,logLevel:"warn",letterbox:"off",allowScriptAccess:true}};</script>
+<script src="https://cdn.jsdelivr.net/npm/@ruffle-rs/ruffle/ruffle.js"></script>
+<script>
+const r=window.RufflePlayer.newest();const p=r.createPlayer();p.style.width="640px";p.style.height="360px";
+document.getElementById('c').appendChild(p);
+const day=new URLSearchParams(location.search).get('day')||'';
+window.errs=[];window.hookReady=false;window.rtHookReady=()=>{window.hookReady=true};
+p.load({url:(new URLSearchParams(location.search).get("swf")||"game.swf"),parameters: Object.assign({rtStart:"menu"}, day?{rtDay:day}:{})}).catch(e=>window.errs.push(String(e)));
+window.P=p;
+</script></body></html>
