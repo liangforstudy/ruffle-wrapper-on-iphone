@@ -1,0 +1,434 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#101114">
+<title>BPS Explorer — Ruffle Touch</title>
+<!--
+  BPS Explorer: opens a BPS patch and shows what's inside — header, checksums, how much it changes,
+  a map of where the changes land, and the new bytes of each change. Optionally open the original
+  SWF too: then each change also shows the old bytes and which SWF tag it falls in.
+  Everything stays on the device. MIT Licence.
+-->
+<style>
+  :root { --bg:#101114; --panel:#1b1d22; --panel2:#25282f; --line:#343842; --text:#f2f3f5; --dim:#9aa0ab; --accent:#0a84ff; --ok:#30d158; --bad:#ff453a; --new:#ff9f0a; --moved:#bf5af2; }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  body { margin:0; background:var(--bg); color:var(--text); font:16px/1.45 -apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",Roboto,sans-serif;
+         padding: calc(16px + env(safe-area-inset-top,0px)) calc(16px + env(safe-area-inset-right,0px)) calc(24px + env(safe-area-inset-bottom,0px)) calc(16px + env(safe-area-inset-left,0px)); }
+  main { max-width: 720px; margin: 0 auto; }
+  h1 { font-size: 24px; margin: 0 0 4px; }
+  .dim { color: var(--dim); font-size: 14px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 14px; margin: 14px 0; }
+  .card h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--dim); margin: 0 0 8px; }
+  .btn, button, select { font: inherit; font-size: 16px; color: var(--text); background: var(--panel2); border: 1px solid var(--line); border-radius: 10px;
+         min-height: 44px; min-width: 44px; padding: 0 16px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; cursor: pointer; touch-action: manipulation; }
+  .btn.primary, button.primary { background: var(--accent); border-color: var(--accent); }
+  button:disabled { opacity: .45; cursor: default; }
+  [hidden] { display: none !important; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 8px; }
+  .hiddenFile { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+  .status { margin-top: 8px; font-size: 15px; white-space: pre-wrap; word-break: break-word; }
+  .status.ok { color: var(--ok); } .status.bad { color: var(--bad); }
+  a { color: var(--accent); }
+  code { font-size: 13px; background: #0e0f12; padding: 1px 5px; border-radius: 5px; }
+  table.kv { width: 100%; border-collapse: collapse; font-size: 15px; }
+  table.kv td { padding: 6px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
+  table.kv td:first-child { color: var(--dim); width: 42%; padding-right: 10px; }
+  .mono { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 13px; }
+  canvas#map { width: 100%; height: 56px; display: block; border-radius: 8px; background: #0e0f12; touch-action: manipulation; cursor: pointer; }
+  .legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 13px; color: var(--dim); margin-top: 8px; }
+  .legend i { display: inline-block; width: 12px; height: 12px; border-radius: 3px; vertical-align: -1px; margin-right: 5px; }
+  .bar { height: 10px; border-radius: 5px; background: #0e0f12; overflow: hidden; display: flex; margin-top: 4px; }
+  .bar span { display: block; height: 100%; }
+  .region { display: flex; justify-content: space-between; gap: 10px; align-items: center; width: 100%; text-align: left; padding: 8px 12px; margin-top: 6px; }
+  .region.sel { border-color: var(--accent); }
+  .region .tag { color: var(--dim); font-size: 13px; }
+  pre.hex { margin: 8px 0 0; padding: 10px; background: #0e0f12; border-radius: 8px; overflow-x: auto; font-size: 12px; line-height: 1.5; -webkit-overflow-scrolling: touch; }
+  .hexlabel { font-size: 13px; color: var(--dim); margin-top: 10px; }
+  .diff { color: var(--new); }
+</style>
+</head>
+<body>
+<main>
+  <h1>BPS Explorer</h1>
+  <div class="dim">Look inside a patch: what it expects, how much it changes, and where. Nothing is uploaded. <a href="patcher.html">Patcher</a> · <a href="index.html">Ruffle Touch</a></div>
+
+  <div class="card">
+    <h2>1. Patch</h2>
+    <div class="row" id="manifestRow" hidden>
+      <select id="manifestSel" aria-label="Patch from this site"></select>
+      <button id="manifestOpen">Open</button>
+    </div>
+    <div class="row"><label class="btn primary">Open a .bps file<input type="file" id="bpsInput" class="hiddenFile"></label></div>
+    <div class="status" id="bpsStatus"></div>
+  </div>
+
+  <div id="out" hidden>
+    <div class="card">
+      <h2>Header</h2>
+      <table class="kv" id="header"></table>
+    </div>
+
+    <div class="card">
+      <h2>What the result is made of</h2>
+      <div class="bar" id="mixBar"></div>
+      <div class="legend">
+        <span><i style="background:#3a3f4a"></i>Unchanged (kept, maybe shifted)</span>
+        <span><i style="background:var(--moved)"></i>Rearranged (short copies)</span>
+        <span><i style="background:var(--new)"></i>New bytes in the patch</span>
+      </div>
+      <table class="kv" id="mix" style="margin-top:8px"></table>
+    </div>
+
+    <div class="card">
+      <h2>Map of the result</h2>
+      <canvas id="map" aria-label="Map of changed areas; tap to jump to a change"></canvas>
+      <div class="dim" style="margin-top:6px">The whole decompressed game, left to right. Tap a coloured spot to open that change.</div>
+    </div>
+
+    <div class="card">
+      <h2>2. Original game (optional)</h2>
+      <div class="dim">Open the game the patch is made for to see the old bytes next to the new ones, and which part of the SWF each change is in.</div>
+      <div class="row"><label class="btn">Open the original .swf<input type="file" id="swfInput" class="hiddenFile"></label></div>
+      <div class="status" id="swfStatus"></div>
+    </div>
+
+    <div class="card">
+      <h2>Changes</h2>
+      <div class="dim" id="regionSummary"></div>
+      <div id="regions"></div>
+      <div class="row" id="moreRow" hidden><button id="moreBtn">Show more</button></div>
+    </div>
+
+    <div class="card" id="detail" hidden>
+      <h2>Change detail</h2>
+      <table class="kv" id="detailKv"></table>
+      <div class="hexlabel" id="oldLabel" hidden>Before (original)</div>
+      <pre class="hex mono" id="oldHex" hidden></pre>
+      <div class="hexlabel">After (patched)</div>
+      <pre class="hex mono" id="newHex"></pre>
+      <div class="row"><button id="prevBtn">‹ Previous</button><button id="nextBtn">Next ›</button></div>
+    </div>
+  </div>
+</main>
+
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const TABLE = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
+  function crc32(u8, start = 0, end = u8.length) {
+    let c = 0xFFFFFFFF;
+    for (let i = start; i < end; i++) c = TABLE[(c ^ u8[i]) & 0xFF] ^ (c >>> 8);
+    return (c ^ 0xFFFFFFFF) >>> 0;
+  }
+  const hex8 = (n) => n.toString(16).padStart(8, '0');
+  const fmtBytes = (n) => n < 1024 ? n + ' B' : n < 1048576 ? (n / 1024).toFixed(1) + ' KB' : (n / 1048576).toFixed(2) + ' MB';
+  const num = (n) => n.toLocaleString('en-US');
+  const pct = (a, b) => b ? (100 * a / b).toFixed(2) + '%' : '0%';
+  const esc = (s) => s.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
+  function setStatus(el, msg, kind) { el.textContent = msg; el.className = 'status' + (kind ? ' ' + kind : ''); }
+
+  // ---- BPS parsing: walk the actions without needing the source ----
+  function parseBps(patch) {
+    if (patch.length < 19 || String.fromCharCode(patch[0], patch[1], patch[2], patch[3]) !== 'BPS1') throw new Error('Not a BPS patch (it should start with "BPS1").');
+    const end = patch.length - 12;
+    const u32 = (o) => (patch[o] | patch[o + 1] << 8 | patch[o + 2] << 16 | patch[o + 3] << 24) >>> 0;
+    const crc = { src: u32(end), dst: u32(end + 4), patch: u32(end + 8) };
+    const patchOk = crc32(patch, 0, patch.length - 4) === crc.patch;
+    let p = 4;
+    const rd = () => { let data = 0, shift = 1; for (;;) { if (p >= patch.length) throw new Error('The patch ends too early.'); const x = patch[p++]; data += (x & 0x7F) * shift; if (x & 0x80) break; shift *= 128; data += shift; } return data; };
+    const srcSize = rd(), dstSize = rd(), metaSize = rd();
+    const meta = new TextDecoder().decode(patch.subarray(p, p + metaSize)); p += metaSize;
+    // actions: {type, out, len, from, dataAt}
+    const acts = []; const count = [0, 0, 0, 0], bytes = [0, 0, 0, 0];
+    let out = 0, srcRel = 0, dstRel = 0;
+    while (p < end) {
+      const d = rd(), len = Math.floor(d / 4) + 1, cmd = d % 4;
+      const a = { type: cmd, out, len };
+      if (cmd === 1) { a.dataAt = p; p += len; }
+      else if (cmd >= 2) {
+        const v = rd(), off = (v & 1 ? -1 : 1) * Math.floor(v / 2);
+        if (cmd === 2) { srcRel += off; a.from = srcRel; srcRel += len; } else { dstRel += off; a.from = dstRel; dstRel += len; }
+      }
+      count[cmd]++; bytes[cmd] += len; out += len; acts.push(a);
+    }
+    if (out !== dstSize) throw new Error('The patch is damaged (its changes do not add up to the result size).');
+    return { srcSize, dstSize, meta, crc, patchOk, acts, count, bytes, size: patch.length };
+  }
+
+  // A change = any action that isn't "keep this byte where it was". SourceCopy from the same
+  // offset counts as unchanged too. Neighbouring changes (gap < 16 bytes) are merged.
+  // Long runs copied from the original are the same bytes, only shifted because something earlier
+  // grew or shrank, so they count as unchanged. Short copies are real edits.
+  const isKept = (a) => a.type === 0 || (a.type === 2 && (a.from === a.out || a.len >= 64));
+  function buildRegions(info) {
+    const raw = [];
+    for (const a of info.acts) {
+      const same = isKept(a);
+      if (same) continue;
+      raw.push({ start: a.out, end: a.out + a.len, newB: a.type === 1 ? a.len : 0, moved: a.type !== 1 ? a.len : 0, acts: [a] });
+    }
+    const out = [];
+    for (const r of raw) {
+      const last = out[out.length - 1];
+      if (last && r.start - last.end < 16) { last.end = r.end; last.newB += r.newB; last.moved += r.moved; last.acts.push(...r.acts); }
+      else out.push(r);
+    }
+    return out;
+  }
+
+  // ---- SWF helpers (only used when the original is opened) ----
+  async function inflate(u8) {
+    const s = new Blob([u8]).stream().pipeThrough(new DecompressionStream('deflate'));
+    return new Uint8Array(await new Response(s).arrayBuffer());
+  }
+  async function swfToRaw(swf) {
+    const sig = String.fromCharCode(swf[0], swf[1], swf[2]);
+    if (sig === 'CWS') {
+      if (typeof DecompressionStream === 'undefined') throw new Error('This browser cannot unpack compressed SWFs (needs iOS 16.4+).');
+      const body = await inflate(swf.subarray(8));
+      const raw = new Uint8Array(8 + body.length); raw.set(swf.subarray(0, 8)); raw.set(body, 8); return raw;
+    }
+    if (sig === 'FWS') { const raw = swf.slice(); raw[0] = 0x43; return raw; }
+    if (sig === 'ZWS') throw new Error('This SWF is LZMA-compressed (ZWS), which this page does not read.');
+    throw new Error("That doesn't look like a SWF file.");
+  }
+  function applyActs(src, patch, info) {
+    const dst = new Uint8Array(info.dstSize);
+    for (const a of info.acts) {
+      if (a.type === 0) dst.set(src.subarray(a.out, a.out + a.len), a.out);
+      else if (a.type === 1) dst.set(patch.subarray(a.dataAt, a.dataAt + a.len), a.out);
+      else if (a.type === 2) dst.set(src.subarray(a.from, a.from + a.len), a.out);
+      else for (let i = 0; i < a.len; i++) dst[a.out + i] = dst[a.from + i];
+    }
+    return dst;
+  }
+  const TAGS = { 0:'End',1:'ShowFrame',2:'DefineShape',4:'PlaceObject',5:'RemoveObject',6:'DefineBits',7:'DefineButton',8:'JPEGTables',9:'SetBackgroundColor',10:'DefineFont',11:'DefineText',12:'DoAction',13:'DefineFontInfo',14:'DefineSound',15:'StartSound',17:'DefineButtonSound',18:'SoundStreamHead',19:'SoundStreamBlock',20:'DefineBitsLossless',21:'DefineBitsJPEG2',22:'DefineShape2',24:'Protect',26:'PlaceObject2',28:'RemoveObject2',32:'DefineShape3',33:'DefineText2',34:'DefineButton2',35:'DefineBitsJPEG3',36:'DefineBitsLossless2',37:'DefineEditText',39:'DefineSprite',43:'FrameLabel',45:'SoundStreamHead2',46:'DefineMorphShape',48:'DefineFont2',56:'ExportAssets',57:'ImportAssets',58:'EnableDebugger',59:'DoInitAction',60:'DefineVideoStream',61:'VideoFrame',62:'DefineFontInfo2',64:'EnableDebugger2',65:'ScriptLimits',66:'SetTabIndex',69:'FileAttributes',70:'PlaceObject3',71:'ImportAssets2',73:'DefineFontAlignZones',74:'CSMTextSettings',75:'DefineFont3',76:'SymbolClass',77:'Metadata',78:'DefineScalingGrid',82:'DoABC',83:'DefineShape4',84:'DefineMorphShape2',86:'DefineSceneAndFrameLabelData',87:'DefineBinaryData',88:'DefineFontName',89:'StartSound2',90:'DefineBitsJPEG4',91:'DefineFont4' };
+  // Top-level tag list of a raw SWF: [{start, end, code, name, label}]
+  function swfTags(raw) {
+    const tags = [];
+    try {
+      const nbits = raw[8] >> 3; let p = 8 + Math.ceil((5 + 4 * nbits) / 8) + 4;
+      while (p + 2 <= raw.length) {
+        const h = raw[p] | raw[p + 1] << 8, code = h >> 6; let len = h & 0x3F, hl = 2;
+        if (len === 0x3F) { len = (raw[p + 2] | raw[p + 3] << 8 | raw[p + 4] << 16 | raw[p + 5] << 24) >>> 0; hl = 6; }
+        const t = { start: p, end: p + hl + len, code, name: TAGS[code] || 'Tag ' + code, label: '' };
+        if (code === 82 && len > 5) { // DoABC: flags(4) + name string
+          let q = p + hl + 4, s = ''; while (q < t.end && raw[q] && s.length < 60) s += String.fromCharCode(raw[q++]); t.label = s;
+        } else if ((code === 39 || code === 87 || (code >= 2 && code <= 91 && /^Define/.test(t.name))) && len >= 2) {
+          t.label = 'id ' + (raw[p + hl] | raw[p + hl + 1] << 8);
+        }
+        tags.push(t); p = t.end; if (code === 0) break;
+      }
+    } catch (e) { /* a broken tag list just means no tag names */ }
+    return tags;
+  }
+  function tagsFor(tags, start, end) {
+    if (!tags) return [];
+    return tags.filter((t) => t.start < end && t.end > start);
+  }
+  function tagText(ts) {
+    if (!ts.length) return '';
+    const n = (t) => t.name + (t.label ? ' (' + t.label + ')' : '');
+    return ts.length === 1 ? n(ts[0]) : n(ts[0]) + ' + ' + (ts.length - 1) + ' more';
+  }
+
+  // ---- state & rendering ----
+  let patch = null, info = null, regions = [], shown = 0, sel = -1, src = null, dst = null, tags = null;
+  const PAGE = 60;
+
+  function hexDump(u8, base, start, end, other) {
+    const MAX = 512; const stop = Math.min(end, start + MAX); const lines = [];
+    for (let o = start; o < stop; o += 16) {
+      let h = '', a = '';
+      for (let i = o; i < o + 16; i++) {
+        if (i >= stop) { h += '   '; continue; }
+        const b = u8[i - base], bs = b.toString(16).padStart(2, '0');
+        const changed = other && other[i] !== b;
+        h += (changed ? '<span class="diff">' + bs + '</span>' : bs) + ' ';
+        const ch = b >= 32 && b < 127 ? esc(String.fromCharCode(b)) : '.';
+        a += changed ? '<span class="diff">' + ch + '</span>' : ch;
+      }
+      lines.push(o.toString(16).padStart(8, '0') + '  ' + h + ' ' + a);
+    }
+    if (end > stop) lines.push('… ' + num(end - stop) + ' more bytes');
+    return lines.join('\n');
+  }
+
+  function renderHeader() {
+    const kv = [
+      ['Patch size', fmtBytes(info.size)],
+      ['Original must be', num(info.srcSize) + ' bytes (decompressed)'],
+      ['Result will be', num(info.dstSize) + ' bytes (' + (info.dstSize >= info.srcSize ? '+' : '') + num(info.dstSize - info.srcSize) + ')'],
+      ['Original checksum', '<span class="mono">' + hex8(info.crc.src) + '</span>'],
+      ['Result checksum', '<span class="mono">' + hex8(info.crc.dst) + '</span>'],
+      ['Patch checksum', '<span class="mono">' + hex8(info.crc.patch) + '</span> ' + (info.patchOk ? '<span style="color:var(--ok)">✓ intact</span>' : '<span style="color:var(--bad)">✗ damaged</span>')],
+      ['Metadata', info.meta ? esc(info.meta) : '<span class="dim">none</span>'],
+    ];
+    if (manifest) {
+      const m = manifest.find((x) => x.sourceRawCrc32 === hex8(info.crc.src) && x.targetRawCrc32 === hex8(info.crc.dst));
+      const before = manifest.find((x) => x.targetRawCrc32 === hex8(info.crc.src));
+      if (m) kv.unshift(['Known patch', esc(m.game + ' — ' + m.version)]);
+      if (before) kv.push(['Applies on top of', esc(before.game + ' — ' + before.version)]);
+    }
+    $('header').innerHTML = kv.map(([k, v]) => '<tr><td>' + k + '</td><td>' + v + '</td></tr>').join('');
+  }
+
+  function renderMix() {
+    let kept = 0, moved = 0, fresh = 0;
+    for (const a of info.acts) {
+      if (isKept(a)) kept += a.len;
+      else if (a.type === 1) fresh += a.len; else moved += a.len;
+    }
+    const T = info.dstSize;
+    $('mixBar').innerHTML = '<span style="width:' + (100 * kept / T) + '%;background:#3a3f4a"></span><span style="width:' + (100 * moved / T) + '%;background:var(--moved)"></span><span style="width:' + Math.max(100 * fresh / T, fresh ? 0.5 : 0) + '%;background:var(--new)"></span>';
+    const names = ['Keep (SourceRead)', 'New bytes (TargetRead)', 'Copy from original (SourceCopy)', 'Copy from result (TargetCopy)'];
+    const rows = [['Unchanged', num(kept) + ' bytes · ' + pct(kept, T)], ['Rearranged', num(moved) + ' bytes · ' + pct(moved, T)], ['New', num(fresh) + ' bytes · ' + pct(fresh, T)]];
+    names.forEach((n, i) => rows.push([n, num(info.count[i]) + ' actions · ' + fmtBytes(info.bytes[i])]));
+    $('mix').innerHTML = rows.map(([k, v]) => '<tr><td>' + k + '</td><td>' + v + '</td></tr>').join('');
+  }
+
+  function drawMap() {
+    const c = $('map'), dpr = window.devicePixelRatio || 1, w = c.clientWidth, h = c.clientHeight;
+    if (!w) return;
+    c.width = Math.round(w * dpr); c.height = Math.round(h * dpr);
+    const g = c.getContext('2d'); g.scale(dpr, dpr);
+    g.fillStyle = '#0e0f12'; g.fillRect(0, 0, w, h);
+    g.fillStyle = '#3a3f4a'; g.fillRect(0, h * 0.35, w, h * 0.3);
+    const T = info.dstSize;
+    regions.forEach((r, i) => {
+      const x = r.start / T * w, rw = Math.max((r.end - r.start) / T * w, 2);
+      g.fillStyle = r.newB >= r.moved ? '#ff9f0a' : '#bf5af2';
+      g.fillRect(x, i === sel ? 0 : h * 0.15, rw, i === sel ? h : h * 0.7);
+    });
+    if (sel >= 0) { const r = regions[sel]; g.strokeStyle = '#0a84ff'; g.lineWidth = 2; g.strokeRect(r.start / T * w - 3, 1, Math.max((r.end - r.start) / T * w, 2) + 6, h - 2); }
+    if (tags) { // faint tick for each DoABC / DefineSprite boundary would be noisy; mark only DoABC
+      g.fillStyle = 'rgba(10,132,255,.5)';
+      for (const t of tags) if (t.code === 82) g.fillRect(t.start / T * w, h - 4, Math.max((t.end - t.start) / T * w, 1), 4);
+    }
+  }
+
+  function renderRegions(reset) {
+    if (reset) { shown = 0; $('regions').innerHTML = ''; }
+    const total = regions.reduce((s, r) => s + (r.end - r.start), 0);
+    $('regionSummary').textContent = regions.length ? num(regions.length) + ' changed area' + (regions.length > 1 ? 's' : '') + ', ' + fmtBytes(total) + ' in total.' + (tags ? '' : ' Open the original to see which SWF part each is in.') : 'No changes — this patch leaves the file as it is.';
+    const frag = document.createDocumentFragment();
+    const upto = Math.min(regions.length, shown + PAGE);
+    for (let i = shown; i < upto; i++) {
+      const r = regions[i], b = document.createElement('button');
+      b.className = 'region' + (i === sel ? ' sel' : ''); b.dataset.i = i;
+      const t = tagText(tagsFor(tags, r.start, r.end));
+      b.innerHTML = '<span><span class="mono">@' + r.start.toString(16) + '</span> · ' + fmtBytes(r.end - r.start) + (t ? '<br><span class="tag">' + esc(t) + '</span>' : '') + '</span><span class="tag">' + (r.newB ? fmtBytes(r.newB) + ' new' : '') + (r.newB && r.moved ? ' · ' : '') + (r.moved ? fmtBytes(r.moved) + ' moved' : '') + '</span>';
+      frag.appendChild(b);
+    }
+    $('regions').appendChild(frag); shown = upto;
+    $('moreRow').hidden = shown >= regions.length;
+  }
+
+  function newBytesView(r) {
+    // Without the original, rebuild the region's bytes where possible (TargetRead, and TargetCopy
+    // from bytes we have). Unknown bytes (copied from the original) show as "??".
+    const len = r.end - r.start, buf = new Uint8Array(len), known = new Uint8Array(len);
+    for (const a of r.acts) {
+      for (let i = 0; i < a.len; i++) {
+        const o = a.out + i - r.start; if (o < 0 || o >= len) continue;
+        if (a.type === 1) { buf[o] = patch[a.dataAt + i]; known[o] = 1; }
+        else if (a.type === 3) { const s = a.from + i - r.start; if (s >= 0 && s < len && known[s]) { buf[o] = buf[s]; known[o] = 1; } }
+      }
+    }
+    const MAX = 512, stop = Math.min(r.end, r.start + MAX), lines = [];
+    for (let o = r.start; o < stop; o += 16) {
+      let h = '', s = '';
+      for (let i = o; i < o + 16; i++) {
+        if (i >= stop) { h += '   '; continue; }
+        const k = i - r.start;
+        if (!known[k]) { h += '?? '; s += ' '; continue; }
+        h += buf[k].toString(16).padStart(2, '0') + ' ';
+        s += buf[k] >= 32 && buf[k] < 127 ? esc(String.fromCharCode(buf[k])) : '.';
+      }
+      lines.push(o.toString(16).padStart(8, '0') + '  ' + h + ' ' + s);
+    }
+    if (r.end > stop) lines.push('… ' + num(r.end - stop) + ' more bytes');
+    return lines.join('\n') + (known.every((x) => x) ? '' : '\n\n?? = copied from the original; open it above to see these.');
+  }
+
+  function select(i) {
+    if (i < 0 || i >= regions.length) return;
+    sel = i; const r = regions[i];
+    while (shown <= i) renderRegions(false);
+    document.querySelectorAll('.region').forEach((b) => b.classList.toggle('sel', +b.dataset.i === i));
+    const kv = [['Change', (i + 1) + ' of ' + num(regions.length)], ['Where in result', '<span class="mono">0x' + r.start.toString(16) + ' – 0x' + (r.end - 1).toString(16) + '</span>'], ['Size', num(r.end - r.start) + ' bytes'],
+      ['Made of', r.acts.map((a) => (a.type === 1 ? 'new' : a.type === 0 ? 'keep' : (a.type === 2 ? 'copy from original @' : 'copy from result @') + a.from.toString(16)) + ' ×' + a.len).slice(0, 6).join(', ') + (r.acts.length > 6 ? ', …' : '')]];
+    const t = tagsFor(tags, r.start, r.end);
+    if (t.length) kv.push(['SWF part', t.slice(0, 5).map((x) => esc(x.name + (x.label ? ' (' + x.label + ')' : ''))).join('<br>') + (t.length > 5 ? '<br>…' : '')]);
+    $('detailKv').innerHTML = kv.map(([k, v]) => '<tr><td>' + k + '</td><td>' + v + '</td></tr>').join('');
+    if (dst) {
+      const oldEnd = Math.min(r.end, src.length);
+      $('oldLabel').hidden = $('oldHex').hidden = !(r.start < src.length);
+      if (r.start < src.length) $('oldHex').innerHTML = hexDump(src, 0, r.start, oldEnd, dst);
+      $('newHex').innerHTML = hexDump(dst, 0, r.start, r.end, src);
+    } else { $('oldLabel').hidden = $('oldHex').hidden = true; $('newHex').innerHTML = newBytesView(r); }
+    $('prevBtn').disabled = i === 0; $('nextBtn').disabled = i === regions.length - 1;
+    $('detail').hidden = false; drawMap();
+  }
+
+  function loadPatch(u8, name) {
+    try {
+      info = parseBps(u8); patch = u8; regions = buildRegions(info); sel = -1; src = dst = tags = null;
+      setStatus($('swfStatus'), '');
+      setStatus($('bpsStatus'), 'Opened ' + name + '.' + (info.patchOk ? '' : ' Warning: its checksum is wrong, so it may be damaged.'), info.patchOk ? 'ok' : 'bad');
+      $('out').hidden = false; $('detail').hidden = true;
+      renderHeader(); renderMix(); renderRegions(true); requestAnimationFrame(drawMap);
+    } catch (e) { setStatus($('bpsStatus'), e.message, 'bad'); $('out').hidden = true; }
+  }
+
+  $('bpsInput').addEventListener('change', async (e) => {
+    const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+    setStatus($('bpsStatus'), 'Reading…'); loadPatch(new Uint8Array(await f.arrayBuffer()), f.name);
+  });
+  $('swfInput').addEventListener('change', async (e) => {
+    const f = e.target.files[0]; e.target.value = ''; if (!f || !info) return;
+    setStatus($('swfStatus'), 'Unpacking…');
+    try {
+      let raw = new Uint8Array(await f.arrayBuffer());
+      if (String.fromCharCode(raw[0], raw[1], raw[2]) !== 'BPS') raw = await swfToRaw(raw);
+      if (raw.length !== info.srcSize || crc32(raw) !== info.crc.src) throw new Error('This is not the copy the patch expects (checksum ' + hex8(crc32(raw)) + ', patch wants ' + hex8(info.crc.src) + '). If this patch builds on another, open that patch\'s result instead.');
+      src = raw; dst = applyActs(src, patch, info);
+      const ok = crc32(dst) === info.crc.dst; tags = swfTags(dst);
+      setStatus($('swfStatus'), 'Matched. ' + (ok ? 'The patched result checks out.' : 'Warning: the result failed its checksum.') + ' Found ' + num(tags.length) + ' top-level SWF parts.', ok ? 'ok' : 'bad');
+      renderRegions(true); drawMap(); if (sel >= 0) select(sel);
+    } catch (err) { setStatus($('swfStatus'), err.message, 'bad'); }
+  });
+  $('regions').addEventListener('click', (e) => { const b = e.target.closest('.region'); if (b) select(+b.dataset.i); });
+  $('moreBtn').addEventListener('click', () => renderRegions(false));
+  $('prevBtn').addEventListener('click', () => select(sel - 1));
+  $('nextBtn').addEventListener('click', () => select(sel + 1));
+  $('map').addEventListener('click', (e) => {
+    if (!regions.length) return;
+    const rect = e.currentTarget.getBoundingClientRect(), at = (e.clientX - rect.left) / rect.width * info.dstSize;
+    let best = 0, bd = Infinity;
+    regions.forEach((r, i) => { const d = at < r.start ? r.start - at : at > r.end ? at - r.end : 0; if (d < bd) { bd = d; best = i; } });
+    select(best); $('detail').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  });
+  window.addEventListener('resize', () => { if (info) drawMap(); });
+
+  // Patches listed on this site (works when the page is served next to patches/manifest.json).
+  let manifest = null;
+  fetch('patches/manifest.json').then((r) => r.ok ? r.json() : null).then((j) => {
+    if (!j || !j.patches) return; manifest = j.patches;
+    $('manifestSel').innerHTML = manifest.map((m, i) => '<option value="' + i + '">' + esc(m.game + ' — ' + m.version) + '</option>').join('');
+    $('manifestRow').hidden = false;
+  }).catch(() => {});
+  $('manifestOpen').addEventListener('click', async () => {
+    const m = manifest[+$('manifestSel').value];
+    setStatus($('bpsStatus'), 'Downloading ' + m.file + '…');
+    try {
+      const r = await fetch(m.file); if (!r.ok) throw new Error();
+      loadPatch(new Uint8Array(await r.arrayBuffer()), m.file.split('/').pop());
+    } catch (e) { setStatus($('bpsStatus'), "Couldn't download that patch. You can still open a .bps file from your device.", 'bad'); }
+  });
+})();
+</script>
+</body>
+</html>

@@ -45,6 +45,10 @@ Patches are standard **BPS** files made against the *decompressed* SWF (SWFs are
 - **Start-up skipping** (Ruffle Touch → Start-up: Skip to main menu / Continue latest save): presses PLAY, skips the splashes, and remembers the language you pick the first time.
 - **Touch aiming** (the built-in "13 More Days in Hell" controls profile): touching the game only aims and turns; the **Fire** button shoots. Other profiles keep tap-to-fire.
 
+## BPS Explorer
+
+[`bps-explorer.html`](bps-explorer.html) opens a `.bps` patch and shows what's inside: the sizes and checksums it expects, how much of the result is unchanged, rearranged or new, a map of where the changes land, and the bytes of each change. Open the original SWF too to see old vs new bytes and which SWF part (e.g. `DoABC`) each change is in. When served from this repo it can open the listed patches directly. Everything stays on the device.
+
 ## Roadmap and test tools
 
 See [ROADMAP.md](ROADMAP.md): the Days 7–13 mod for 13 More Days in Hell (tutorial Day 7, secret Day 13) and the planned seeded random-days mode. For agents and testers: `index.html?test=1&day=N` starts dev builds on day N, [`tools/ruffle_test.py`](tools/ruffle_test.py) drives a SWF in headless Chrome, and [`tools/13mdih-days/`](tools/13mdih-days/) has the level generator.
